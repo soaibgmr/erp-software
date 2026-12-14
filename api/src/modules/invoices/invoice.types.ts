@@ -78,6 +78,10 @@ export interface PricedLine {
   taxInclusive: boolean;
   gstRate: number;
   unitCost: number | null;
+  // What the line takes from stock, in the item's own unit (differs from unit/quantity for wire sold in feet).
+  stockUnit: string;
+  stockQuantity: number;
+  stockUnitCost: number | null;
   lineDiscountPaise: number;
   billDiscountPaise: number;
   taxablePaise: number;
@@ -107,6 +111,10 @@ export interface QuoteLineDto {
   // Sellable quantity in the branch (null for labour); the POS warns when the cart exceeds it.
   available: string | null;
   stockStatus: StockStatus | null;
+  // The item's own unit and sale price per that unit (null for labour), so the POS can switch a
+  // length item between metres and feet without rounding drift.
+  itemUnit: string | null;
+  itemRate: string | null;
 }
 
 export interface QuoteDto {
@@ -177,6 +185,7 @@ export interface InvoiceLineDto {
   igst: string;
   total: string;
   returnedQty: string;
+  stockUnit: string | null;
 }
 
 export interface PaymentDto {
@@ -332,6 +341,7 @@ export interface CreateInvoiceData {
     igst: string;
     total: string;
     unitCost: string | null;
+    stockUnit: string | null;
   }[];
 }
 
@@ -435,6 +445,8 @@ export interface CreditableLine {
   kind: "ITEM" | "LABOUR";
   itemId: string | null;
   description: string;
+  unit: string;
+  stockUnit: string | null;
   quantity: number; // milli
   returned: number; // milli
   unitCost: number | null;

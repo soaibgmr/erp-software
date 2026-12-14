@@ -1,4 +1,4 @@
-import { divRound } from "@erp-software/shared";
+import { convertQuantity, divRound, rateInUnit } from "@erp-software/shared";
 import type { CreditableLine, StoredInvoiceStatus } from "./invoice.types";
 
 // Status from the money (paise). Balance due = grand total − credit notes − net payments.
@@ -43,3 +43,11 @@ export function roundToRupee(paise: number): { totalPaise: number; roundOffPaise
   const totalPaise = divRound(paise, 100) * 100;
   return { totalPaise, roundOffPaise: totalPaise - paise };
 }
+
+// A line sold in another unit than the item's own (wire stocked in metres, sold in feet) moves stock
+// in the item's unit. stockUnit null = sold in the item's unit.
+export const stockQuantityOf = (quantity: number, unit: string, stockUnit: string | null): number =>
+  stockUnit && stockUnit !== unit ? convertQuantity(quantity, unit, stockUnit) : quantity;
+
+export const stockUnitCostOf = (unitCost: number | null, unit: string, stockUnit: string | null): number | null =>
+  unitCost != null && stockUnit && stockUnit !== unit ? rateInUnit(unitCost, unit, stockUnit) : unitCost;

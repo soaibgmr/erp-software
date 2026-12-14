@@ -133,6 +133,7 @@ export const HELP: HelpSection[] = [
               "If they are new, enter their **Customer name** and click **Save and start billing**. If they have an email, their bill is emailed to them automatically.",
               "Add items: scan the barcode, or type part of the name, SKU or OEM number in the search box (`F3` or `/`) and press `Enter` to add the first match. Use the **Labour** chip for labour charges.",
               "Change a quantity with `+` and `−`, or select the line and press `Enter` to type it. `Del` removes the selected line.",
+              "Selling wire or anything else stocked in metres or feet? Click **m** or **ft** on the line to choose how the customer is buying. The price changes to match, and stock still goes down in the item's own unit.",
               "Choose how they pay: **Cash** (`Alt+1`), **UPI** (`Alt+2`), **Card** (`Alt+3`) or **Pay later** (`Alt+4`).",
               "Press `F12` (or click **Charge**). Check the amounts in the payment box and press `Enter` to charge.",
             ],

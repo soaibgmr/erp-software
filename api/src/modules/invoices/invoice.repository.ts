@@ -225,6 +225,7 @@ export class InvoiceRepository implements IInvoiceRepository {
         igst: m2(l.igst),
         total: m2(l.total),
         returnedQty: l.returnedQty.toFixed(3),
+        stockUnit: l.stockUnit,
       })),
       payments,
       creditNotes: r.creditNotes.map((c) => ({
@@ -360,6 +361,8 @@ export class InvoiceRepository implements IInvoiceRepository {
         kind: l.kind,
         itemId: l.itemId,
         description: l.description,
+        unit: l.unit,
+        stockUnit: l.stockUnit,
         quantity: toMilli(l.quantity.toString()),
         returned: toMilli(l.returnedQty.toString()),
         unitCost: l.unitCost == null ? null : Number(l.unitCost),

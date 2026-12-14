@@ -149,7 +149,11 @@ model InvoiceLine {
   description     String          @db.VarChar(200)
   sku             String?         @db.VarChar(40)
   hsnSac          String?         @map("hsn_sac") @db.VarChar(8)
+  // Unit the line was sold in; quantity, rate, unitCost and returnedQty are in this unit.
   unit            String          @db.VarChar(10)
+  // The item's own (stock) unit when the line was sold in another one (wire stocked in MTR, sold in FT);
+  // null = same as unit. Stock moves are converted to this unit.
+  stockUnit       String?         @map("stock_unit") @db.VarChar(10)
   quantity        Decimal         @db.Decimal(12, 3)
   rate            Decimal         @db.Decimal(12, 2)
   taxInclusive    Boolean         @default(false) @map("tax_inclusive")

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ChevronLeft, Clock, Keyboard, PauseCircle, Power, Printer, Smartphone } from "lucide-react";
-import { placeOfSupplyFor, priceCart, supplyTypeFor, type PrintFormat } from "@erp-software/shared";
+import { convertQuantity, placeOfSupplyFor, priceCart, supplyTypeFor, type PrintFormat } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Logo } from "@/app/AppShell";
 import { useHotkey } from "@/app/hotkeys";
@@ -385,6 +385,10 @@ function PosScreen({
         quantity: String(Number(l.quantity)),
         discount: Number(source[i]?.discount ?? 0),
         available: l.available === null ? null : Number(l.available),
+        baseUnit: l.itemUnit ?? l.unit,
+        baseRate: l.itemRate === null ? Number(l.rate) : Number(l.itemRate),
+        baseAvailable:
+          l.available === null ? null : convertQuantity(l.available, l.unit, l.itemUnit ?? l.unit),
       }));
       dispatch({
         type: "load",

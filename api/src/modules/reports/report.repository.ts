@@ -32,6 +32,15 @@ const LIVE = Prisma.sql`i.status <> 'CANCELLED'`;
 // Sales only: a customer's old dues (kind OPENING_BALANCE) are owed money, not a sale.
 const SALES = Prisma.sql`i.kind = 'SALE'`;
 
+// Lines can be sold in another length unit than the item's (wire stocked in metres, sold in feet).
+// Item totals add up in the item's own unit; the GST HSN summary reports feet as metres (no feet UQC).
+const inStockUnit = (l: string, col: string) =>
+  Prisma.raw(`CASE WHEN ${l}.stock_unit = 'MTR' AND ${l}.unit = 'FT' THEN ROUND(${col} * 0.3048, 3)
+    WHEN ${l}.stock_unit = 'FT' AND ${l}.unit = 'MTR' THEN ROUND(${col} / 0.3048, 3) ELSE ${col} END`);
+const gstUnit = (l: string) => Prisma.raw(`CASE WHEN ${l}.unit = 'FT' THEN 'MTR' ELSE ${l}.unit END`);
+const gstQty = (l: string, col: string) =>
+  Prisma.raw(`CASE WHEN ${l}.unit = 'FT' THEN ROUND(${col} * 0.3048, 3) ELSE ${col} END`);
+
 @injectable()
 export class ReportRepository implements IReportRepository {
   constructor(@inject(TYPES.PrismaClient) private readonly prisma: PrismaClient) {}
@@ -79,8 +88,8 @@ export class ReportRepository implements IReportRepository {
 
   salesByItem(branchIds: string[], p: Period) {
     return this.prisma.$queryRaw<SalesByItemRow[]>`
-      SELECT l.kind::text AS kind, MAX(l.sku) AS sku, MAX(l.description) AS description, MAX(l.unit) AS unit,
-             SUM(l.quantity)::text AS quantity, SUM(l.returned_qty)::text AS "returnedQty",
+      SELECT l.kind::text AS kind, MAX(l.sku) AS sku, MAX(l.description) AS description, MAX(COALESCE(l.stock_unit, l.unit)) AS unit,
+             SUM(${inStockUnit("l", "l.quantity")})::text AS quantity, SUM(${inStockUnit("l", "l.returned_qty")})::text AS "returnedQty",
              SUM(l.taxable)::text AS taxable, SUM(l.cgst + l.sgst + l.igst)::text AS tax, SUM(l.total)::text AS total
         FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
        WHERE ${inBranches(Prisma.sql`i.branch_id`, branchIds)} AND ${inPeriod(Prisma.sql`i.invoice_date`, p)} AND ${LIVE} AND ${SALES}
@@ -91,7 +100,7 @@ export class ReportRepository implements IReportRepository {
   async salesByCategory(branchIds: string[], p: Period) {
     const rows = await this.prisma.$queryRaw<(Omit<SalesByCategoryRow, "lines"> & { lines: bigint })[]>`
       SELECT CASE WHEN l.kind = 'LABOUR' THEN 'Labour' ELSE COALESCE(c.name, 'Uncategorised') END AS category,
-             COUNT(*) AS lines, SUM(l.quantity)::text AS quantity, SUM(l.taxable)::text AS taxable,
+             COUNT(*) AS lines, SUM(${inStockUnit("l", "l.quantity")})::text AS quantity, SUM(l.taxable)::text AS taxable,
              SUM(l.cgst + l.sgst + l.igst)::text AS tax, SUM(l.total)::text AS total
         FROM invoice_lines l
         JOIN invoices i ON i.id = l.invoice_id
@@ -187,12 +196,13 @@ export class ReportRepository implements IReportRepository {
              x.kind, x.unit, x.rate::text AS rate, SUM(x.qty)::text AS quantity, SUM(x.taxable)::text AS taxable,
              SUM(x.cgst)::text AS cgst, SUM(x.sgst)::text AS sgst, SUM(x.igst)::text AS igst
         FROM (
-          SELECT COALESCE(l.hsn_sac, '') AS hsn, l.kind::text AS kind, l.unit, l.gst_rate AS rate, l.quantity AS qty,
+          SELECT COALESCE(l.hsn_sac, '') AS hsn, l.kind::text AS kind, ${gstUnit("l")} AS unit, l.gst_rate AS rate,
+                 ${gstQty("l", "l.quantity")} AS qty,
                  l.taxable, l.cgst, l.sgst, l.igst
             FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
            WHERE ${inBranches(Prisma.sql`i.branch_id`, branchIds)} AND ${inPeriod(Prisma.sql`i.invoice_date`, p)} AND ${LIVE} AND ${SALES}
           UNION ALL
-          SELECT COALESCE(il.hsn_sac, ''), il.kind::text, il.unit, il.gst_rate, -cl.quantity, -cl.taxable, -cl.cgst, -cl.sgst, -cl.igst
+          SELECT COALESCE(il.hsn_sac, ''), il.kind::text, ${gstUnit("il")}, il.gst_rate, -${gstQty("il", "cl.quantity")}, -cl.taxable, -cl.cgst, -cl.sgst, -cl.igst
             FROM credit_note_lines cl
             JOIN credit_notes cn ON cn.id = cl.credit_note_id
             JOIN invoice_lines il ON il.id = cl.invoice_line_id

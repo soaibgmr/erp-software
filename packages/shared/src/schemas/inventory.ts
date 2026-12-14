@@ -4,7 +4,7 @@ import { optionalText, patchOf, requiredText } from "./common.js";
 
 // ---------- Field building blocks ----------
 
-export const ITEM_UNITS = ["PCS", "SET", "PAIR", "KIT", "LTR", "ML", "KG", "GM", "MTR", "ROLL", "BOX"] as const;
+export const ITEM_UNITS = ["PCS", "SET", "PAIR", "KIT", "LTR", "ML", "KG", "GM", "MTR", "FT", "ROLL", "BOX"] as const;
 export type ItemUnit = (typeof ITEM_UNITS)[number];
 
 export const ITEM_UNIT_LABELS: Record<ItemUnit, string> = {
@@ -17,6 +17,7 @@ export const ITEM_UNIT_LABELS: Record<ItemUnit, string> = {
   KG: "Kilogram",
   GM: "Gram",
   MTR: "Metre",
+  FT: "Feet",
   ROLL: "Roll",
   BOX: "Box",
 };

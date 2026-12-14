@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Minus, Percent, Plus, ShoppingCart, Tag, Trash2, UserRound } from "lucide-react";
-import { formatINR, formatMobile, formatQty, type PricedCart, type SupplyType } from "@erp-software/shared";
+import {
+  formatINR,
+  formatMobile,
+  formatQty,
+  sellUnitsFor,
+  unitShort,
+  type PricedCart,
+  type SupplyType,
+} from "@erp-software/shared";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/Controls";
@@ -108,7 +116,7 @@ export function CartPanel({
                       <p className="truncate text-body font-medium text-ink">{l.name}</p>
                       <p className="text-helper text-slate tabular">
                         {formatINR(l.rate, { exact: true })}
-                        {l.unit !== "PCS" && l.unit !== "SVC" ? ` / ${l.unit}` : ""}
+                        {l.unit !== "PCS" && l.unit !== "SVC" ? ` / ${unitShort(l.unit)}` : ""}
                         {l.sku && <span className="font-mono"> · {l.sku}</span>}
                       </p>
                     </div>
@@ -153,6 +161,15 @@ export function CartPanel({
                         <Plus className="size-4" />
                       </button>
                     </div>
+                    {sellUnitsFor(l.baseUnit).length > 1 && (
+                      <SegmentedControl
+                        label={`Sell ${l.name} in`}
+                        value={l.unit}
+                        options={sellUnitsFor(l.baseUnit).map((u) => ({ value: u as string, label: unitShort(u) }))}
+                        onChange={(unit) => dispatch({ type: "setUnit", key, unit })}
+                        className="p-0.5 [&>button]:h-7 [&>button]:min-w-9 [&>button]:px-2"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => setEditing(key)}
