@@ -27,7 +27,7 @@ export const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: "Sales",
     items: [
-      { label: "Dashboard", to: "/", icon: LayoutGrid, permissions: ["dashboard.view"] },
+      { label: "Dashboard", to: "/dashboard", icon: LayoutGrid, permissions: ["dashboard.view"] },
       {
         label: "POS billing",
         to: "/pos",

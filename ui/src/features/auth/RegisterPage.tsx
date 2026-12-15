@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, Navigate } from "react-router";
 import type { z } from "zod";
 import { checkGstin, INDIAN_STATES, registerSchema } from "@erp-software/shared";
-import { useAuth } from "@/app/auth";
+import { useAppHome } from "@/features/home/app-home";
 import { Button } from "@/components/ui/Button";
 import { Field, FormGrid, Input, PasswordInput, Select } from "@/components/ui/Field";
 import { ErrorBanner } from "@/components/ui/States";
@@ -17,7 +17,7 @@ type RegisterForm = z.input<typeof registerSchema>;
 // Self-service sign-up for a new shop. The shop starts "waiting for approval"; the owner can log in
 // after the platform admin approves it.
 export function RegisterPage() {
-  const { status } = useAuth();
+  const appHome = useAppHome();
   const [done, setDone] = useState<{ email: string; message: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const {
@@ -49,7 +49,7 @@ export function RegisterPage() {
     if (check?.valid) setValue("stateCode", check.stateCode, { shouldValidate: true });
   }, [gstin, setValue]);
 
-  if (status === "signed-in") return <Navigate to="/" replace />;
+  if (appHome) return <Navigate to={appHome} replace />;
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);

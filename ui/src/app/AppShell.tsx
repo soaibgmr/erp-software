@@ -124,7 +124,7 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
                   <li key={item.to}>
                     <NavLink
                       to={item.to}
-                      end={item.to === "/"}
+                      end={item.to === "/dashboard"}
                       onClick={onClose}
                       className={({ isActive }) =>
                         cn(

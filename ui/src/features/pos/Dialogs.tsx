@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { formatINR, PAYMENT_METHOD_LABELS, POS_PAYMENT_METHODS, type PaymentMethod } from "@erp-software/shared";
+import { Check, Plus, Printer, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  formatINR,
+  formatQty,
+  PAYMENT_METHOD_LABELS,
+  POS_PAYMENT_METHODS,
+  type PaymentMethod,
+} from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -13,6 +19,7 @@ import { useCloseShift, useDiscardHeldCart, useHeldCarts, useOpenShift } from "@
 import type { CustomerCredit, HeldCart, ShiftReport } from "@/lib/types";
 import { cn, errorMessage, formatDateTime } from "@/lib/utils";
 import type { PosMode } from "./modes";
+import { summarisePayments, toPaise, toPaymentRows, type PaymentDraft } from "./payment-summary";
 
 export interface PaymentRow {
   mode: PaymentMethod;
@@ -21,19 +28,14 @@ export interface PaymentRow {
   reference?: string | null;
 }
 
-const toPaise = (s: string) => Math.round((Number(s) || 0) * 100);
 const inr = (paise: number) => formatINR(paise / 100, { exact: true });
 
-// ---------- Payment (split, tendered, credit remainder) ----------
+// ---------- Payment (split, cash received, pay-later balance) ----------
 
 let nextRowId = 0;
 
-interface DraftRow {
+interface DraftRow extends PaymentDraft {
   id: number;
-  mode: PaymentMethod;
-  amount: string;
-  tendered: string;
-  reference: string;
 }
 
 export function PaymentDialog({
@@ -42,6 +44,8 @@ export function PaymentDialog({
   mode,
   customer,
   vehicleNumber,
+  itemCount,
+  unitCount,
   busy,
   onClose,
   onConfirm,
@@ -51,6 +55,8 @@ export function PaymentDialog({
   mode: PosMode;
   customer: CustomerCredit | null;
   vehicleNumber: string | null;
+  itemCount: number;
+  unitCount: number;
   busy: boolean;
   onClose: () => void;
   onConfirm: (payments: PaymentRow[]) => void;
@@ -63,6 +69,8 @@ export function PaymentDialog({
           mode={mode}
           customer={customer}
           vehicleNumber={vehicleNumber}
+          itemCount={itemCount}
+          unitCount={unitCount}
           busy={busy}
           onCancel={onClose}
           onConfirm={onConfirm}
@@ -77,6 +85,8 @@ function PaymentForm({
   mode,
   customer,
   vehicleNumber,
+  itemCount,
+  unitCount,
   busy,
   onCancel,
   onConfirm,
@@ -85,40 +95,31 @@ function PaymentForm({
   mode: PosMode;
   customer: CustomerCredit | null;
   vehicleNumber: string | null;
+  itemCount: number;
+  unitCount: number;
   busy: boolean;
   onCancel: () => void;
   onConfirm: (payments: PaymentRow[]) => void;
 }) {
   const { can } = useAuth();
-  const amount = (totalPaise / 100).toFixed(2);
   const [rows, setRows] = useState<DraftRow[]>(() =>
-    mode === "CREDIT"
-      ? []
-      : [{ id: ++nextRowId, mode, amount, tendered: mode === "CASH" ? amount : "", reference: "" }],
+    mode === "CREDIT" ? [] : [{ id: ++nextRowId, mode, amount: (totalPaise / 100).toFixed(2), reference: "" }],
   );
-  const paid = rows.reduce((s, r) => s + toPaise(r.amount), 0);
-  const remainder = totalPaise - paid;
-  const change = rows.reduce(
-    (s, r) => s + (r.mode === "CASH" && r.tendered ? Math.max(toPaise(r.tendered) - toPaise(r.amount), 0) : 0),
-    0,
-  );
+  const summary = summarisePayments(totalPaise, rows);
+  const balance = summary.balancePaise;
   const overCredit =
-    remainder > 0 && customer ? remainder > toPaise(customer.availableCredit) && !can("credit.override") : false;
+    balance > 0 && customer ? balance > toPaise(customer.availableCredit) && !can("credit.override") : false;
 
-  const rowErrors = rows.map((r) => {
-    const a = toPaise(r.amount);
-    if (a <= 0) return "Enter an amount";
-    if (r.mode === "CASH" && r.tendered && toPaise(r.tendered) < a) return "Cash received is less than the bill amount";
-    return null;
-  });
   const error =
-    remainder < 0
-      ? "Payments are more than the total"
-      : remainder > 0 && !customer
-        ? `${inr(remainder)} is unpaid. A walk-in customer must pay the full bill. Add the customer to keep the rest as dues.`
-        : remainder > 0 && change > 0
-          ? `Cash received is more than the amount, but ${inr(remainder)} is still due. Raise the amount instead of giving change.`
-          : (rowErrors.find(Boolean) ?? null);
+    summary.missing.length > 0
+      ? rows[summary.missing[0]!]!.mode === "CASH"
+        ? "Enter the cash received"
+        : "Enter the amount paid"
+      : summary.overpaidPaise > 0
+        ? `UPI / card payments are ${inr(summary.overpaidPaise)} more than the bill. Lower the amount.`
+        : balance > 0 && !customer
+          ? `${inr(balance)} is still to pay. Add the customer to keep it as pay later.`
+          : null;
 
   const update = (i: number, patch: Partial<DraftRow>) =>
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -127,7 +128,7 @@ function PaymentForm({
     <form
       className="space-y-4"
       onKeyDown={(e) => {
-        // Enter charges from anywhere in the dialog (incl. the Mode select, which swallows Enter natively).
+        // Enter completes from anywhere in the dialog (incl. the Mode select, which swallows Enter natively).
         // Buttons keep their own Enter behaviour (e.g. "Back to cart", "Remove payment").
         if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
         const t = e.target as HTMLElement;
@@ -138,30 +139,20 @@ function PaymentForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (error || busy) return;
-        onConfirm(
-          rows.map((r) => ({
-            mode: r.mode,
-            amount: toPaise(r.amount) / 100,
-            tendered: r.mode === "CASH" && r.tendered ? toPaise(r.tendered) / 100 : null,
-            reference: r.reference.trim() || null,
-          })),
-        );
+        onConfirm(toPaymentRows(rows, summary));
       }}
     >
       {rows.length === 0 && (
         <p className="rounded-input bg-navy-50 px-3 py-2.5 text-body text-ink">
-          The full {inr(totalPaise)} is kept as {customer?.name ?? "the customer"}'s dues (pay later).
+          Nothing is paid now. The full {inr(totalPaise)} is added to {customer?.name ?? "the customer"}'s dues (pay
+          later).
         </p>
       )}
       {rows.map((r, i) => (
         <div key={r.id} className="grid grid-cols-[120px_minmax(0,1fr)_minmax(0,1fr)_32px] items-end gap-3">
           <Field label={i === 0 ? "Mode" : ""}>
             {(p) => (
-              <Select
-                {...p}
-                value={r.mode}
-                onChange={(e) => update(i, { mode: e.target.value as PaymentMethod, tendered: "" })}
-              >
+              <Select {...p} value={r.mode} onChange={(e) => update(i, { mode: e.target.value as PaymentMethod })}>
                 {POS_PAYMENT_METHODS.map((m) => (
                   <option key={m} value={m}>
                     {PAYMENT_METHOD_LABELS[m]}
@@ -170,7 +161,7 @@ function PaymentForm({
               </Select>
             )}
           </Field>
-          <Field label={i === 0 ? "Amount" : ""}>
+          <Field label={r.mode === "CASH" ? "Cash received" : "Amount paid"}>
             {(p) => (
               <Input
                 {...p}
@@ -179,32 +170,19 @@ function PaymentForm({
                 align="right"
                 suffix="₹"
                 value={r.amount}
-                onChange={(e) =>
-                  // Cash received follows the amount while it still matches (i.e. the cashier hasn't typed
-                  // a different note value), so paying less doesn't leave the old total as "cash received".
-                  update(i, {
-                    amount: e.target.value,
-                    ...(r.mode === "CASH" && (!r.tendered || r.tendered === r.amount)
-                      ? { tendered: e.target.value }
-                      : {}),
-                  })
-                }
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => update(i, { amount: e.target.value })}
               />
             )}
           </Field>
           {r.mode === "CASH" ? (
-            <Field label="Cash received">
-              {(p) => (
-                <Input
-                  {...p}
-                  inputMode="decimal"
-                  align="right"
-                  suffix="₹"
-                  value={r.tendered}
-                  onChange={(e) => update(i, { tendered: e.target.value })}
-                />
-              )}
-            </Field>
+            <div aria-hidden className="mb-2.5 text-helper text-slate">
+              {summary.rows[i]!.changePaise > 0
+                ? `Return ${inr(summary.rows[i]!.changePaise)}`
+                : summary.rows[i]!.paidPaise > 0
+                  ? `${inr(summary.rows[i]!.paidPaise)} towards the bill`
+                  : ""}
+            </div>
           ) : (
             <Field label="Reference">
               {(p) => (
@@ -232,7 +210,7 @@ function PaymentForm({
         variant="outline"
         size="sm"
         icon={<Plus className="size-4" />}
-        disabled={remainder <= 0}
+        disabled={balance <= 0}
         onClick={() => {
           const id = ++nextRowId;
           setRows((rs) => [
@@ -240,8 +218,7 @@ function PaymentForm({
             {
               id,
               mode: rs.some((r) => r.mode === "UPI") ? "CARD" : "UPI",
-              amount: (remainder / 100).toFixed(2),
-              tendered: "",
+              amount: (balance / 100).toFixed(2),
               reference: "",
             },
           ]);
@@ -250,31 +227,48 @@ function PaymentForm({
         Split payment
       </Button>
 
-      <dl className="space-y-1.5 rounded-card border border-border p-4 text-body">
-        {vehicleNumber && (
-          <div className="flex justify-between">
-            <dt className="text-slate">Vehicle no.</dt>
-            <dd className="font-medium tabular">{vehicleNumber}</dd>
-          </div>
-        )}
-        <div className="flex justify-between">
-          <dt className="text-slate">Total</dt>
+      <dl className="divide-y divide-border rounded-card border border-border text-body">
+        <div className="flex justify-between px-4 py-2.5">
+          <dt className="text-slate">Items</dt>
+          <dd className="tabular">
+            {itemCount} {itemCount === 1 ? "item" : "items"} ({formatQty(unitCount)} pcs)
+            {vehicleNumber && <span className="text-slate"> · Vehicle {vehicleNumber}</span>}
+          </dd>
+        </div>
+        <div className="flex justify-between px-4 py-2.5">
+          <dt className="text-slate">Bill total</dt>
           <dd className="font-semibold tabular">{inr(totalPaise)}</dd>
         </div>
-        <div className="flex justify-between">
-          <dt className="text-slate">Paid now</dt>
-          <dd className="tabular">{inr(paid)}</dd>
+        <div className="flex items-start justify-between px-4 py-2.5">
+          <dt className="text-slate">Received</dt>
+          <dd className="text-right tabular">
+            <span className="font-semibold">{inr(summary.paidPaise)}</span>
+            {summary.byMode.length > 1 && (
+              <span className="block text-helper text-slate">
+                {summary.byMode.map((m) => `${PAYMENT_METHOD_LABELS[m.mode]} ${inr(m.paidPaise)}`).join(" · ")}
+              </span>
+            )}
+          </dd>
         </div>
-        {remainder > 0 && (
-          <div className="flex justify-between">
-            <dt className="text-slate">Dues (pay later)</dt>
-            <dd className={cn("tabular", customer ? "text-ink" : "text-danger")}>{inr(remainder)}</dd>
+        {balance > 0 ? (
+          <div className="flex items-start justify-between bg-warning-50 px-4 py-3 text-card">
+            <dt>
+              <span className="font-semibold text-warning">Balance (pay later)</span>
+              {customer && <span className="block text-helper text-slate">Added to {customer.name}'s dues</span>}
+            </dt>
+            <dd className="font-bold text-warning tabular">{inr(balance)}</dd>
           </div>
-        )}
-        {change > 0 && (
-          <div className="flex justify-between border-t border-border pt-2 text-card">
+        ) : summary.changePaise > 0 ? (
+          <div className="flex justify-between bg-navy-50 px-4 py-3 text-card">
             <dt className="font-semibold">Change to return</dt>
-            <dd className="font-bold tabular">{inr(change)}</dd>
+            <dd className="font-bold tabular">{inr(summary.changePaise)}</dd>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between px-4 py-3 text-card">
+            <dt className="font-semibold text-success">Fully paid</dt>
+            <dd className="text-success">
+              <Check className="size-5" aria-hidden />
+            </dd>
           </div>
         )}
       </dl>
@@ -286,12 +280,20 @@ function PaymentForm({
       )}
       {error && <p className="text-helper text-danger">{error}</p>}
 
-      <div className="flex justify-end gap-3">
+      <div className="flex items-center justify-end gap-3">
         <Button variant="ghost" onClick={onCancel}>
           Back to cart
         </Button>
-        <Button type="submit" variant="accent" size="lg" disabled={Boolean(error)} loading={busy} loadingText="Saving…">
-          Charge {formatINR(totalPaise / 100)}
+        <Button
+          type="submit"
+          variant="accent"
+          size="lg"
+          icon={<Printer className="size-4" />}
+          disabled={Boolean(error)}
+          loading={busy}
+          loadingText="Saving…"
+        >
+          Complete and print
         </Button>
       </div>
     </form>

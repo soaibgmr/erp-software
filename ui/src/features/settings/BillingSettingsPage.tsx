@@ -165,7 +165,6 @@ export function BillingSettingsPage() {
               description="Bill items even when stock shows zero."
               {...register("allowNegativeStock")}
             />
-            <Checkbox label="Print right after charging" {...register("autoPrintAfterCharge")} />
           </FormGrid>
         )}
       </SettingsCard>
