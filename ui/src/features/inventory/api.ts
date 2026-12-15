@@ -12,6 +12,7 @@ import type {
   ItemStock,
   LabourService,
   LedgerEntry,
+  OrderListItem,
   StockAdjustment,
   StockAdjustmentDetail,
   StockRow,
@@ -34,6 +35,8 @@ export const inventoryKeys = {
   adjustment: (id: string) => ["inventory", "adjustment", id] as const,
   transfers: (branchId: string, f: object) => ["inventory", "transfers", branchId, f] as const,
   transfer: (id: string) => ["inventory", "transfer", id] as const,
+  // Under "inventory", so sales and stock changes (which invalidate ["inventory"]) refresh it too.
+  orderList: (branchId: string, f: object) => ["inventory", "order-list", branchId, f] as const,
   labour: (f: object) => ["labour-services", f] as const,
   catalog: (resource: CatalogResource, f: object = {}) => ["catalog", resource, f] as const,
 };
@@ -278,5 +281,40 @@ export function useDeleteCatalog(resource: CatalogResource) {
   return useMutation({
     mutationFn: (id: string) => api.delete(`${CATALOG_PATHS[resource]}/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["catalog"] }),
+  });
+}
+
+// ---------- Order list ----------
+
+export function useOrderList(filters: { page: number; search?: string; limit?: number }) {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: inventoryKeys.orderList(branchId, filters),
+    queryFn: ({ signal }) => api.list<OrderListItem>("/order-list", { limit: 25, ...filters }, signal),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAddToOrderList() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: unknown) => api.post<OrderListItem>("/order-list", body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: inventoryKeys.all }),
+  });
+}
+
+export function useUpdateOrderListItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: unknown }) => api.patch<OrderListItem>(`/order-list/${id}`, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: inventoryKeys.all }),
+  });
+}
+
+export function useRemoveFromOrderList() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete(`/order-list/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: inventoryKeys.all }),
   });
 }

@@ -8,6 +8,8 @@ import type { Db } from "../../common/prisma-types";
 import type { IAuditService } from "../audit/interfaces/iaudit.service";
 import type { IBranchRepository } from "../branches/interfaces/ibranch.repository";
 import type { ItemStockDto } from "../items/item.types";
+import type { IOrderListRepository } from "../order-list/interfaces/iorder-list.repository";
+import type { OrderListAutoRow } from "../order-list/order-list.types";
 import type { IStockRepository } from "./interfaces/istock.repository";
 import type { IStockService } from "./interfaces/istock.service";
 import { toStockDto } from "./stock.mapper";
@@ -16,6 +18,7 @@ import type {
   LedgerInsert,
   LedgerQuery,
   ListStockQuery,
+  LockedBalance,
   PostOptions,
   StockMovement,
   StockRowDto,
@@ -30,6 +33,7 @@ export class StockService implements IStockService {
     @inject(TYPES.StockRepository) private readonly stock: IStockRepository,
     @inject(TYPES.BranchRepository) private readonly branches: IBranchRepository,
     @inject(TYPES.AuditService) private readonly audit: IAuditService,
+    @inject(TYPES.OrderListRepository) private readonly orderList: IOrderListRepository,
   ) {}
 
   async post(
@@ -46,6 +50,7 @@ export class StockService implements IStockService {
     ];
     const locked = await this.stock.lockBalances(db, pairs);
     const balances = new Map(locked.map((b) => [key(b.branchId, b.itemId), { ...b }]));
+    const availableBefore = new Map(locked.map((b) => [key(b.branchId, b.itemId), b.onHand - b.reserved]));
 
     const ledger: LedgerInsert[] = [];
     const changed = new Set<string>();
@@ -84,6 +89,28 @@ export class StockService implements IStockService {
       const b = balances.get(k)!;
       await this.stock.setOnHand(db, b.branchId, b.itemId, b.onHand);
     }
+    await this.syncOrderList(db, [...changed].map((k) => ({ b: balances.get(k)!, before: availableBefore.get(k)! })));
+  }
+
+  // Order list: stock that went down to the minimum (0 = out of stock) or below puts the item on the
+  // list; stock that came back above it takes off the rows the system added. Rows added by hand stay.
+  private async syncOrderList(
+    db: Db,
+    changes: { b: LockedBalance; before: number }[],
+  ): Promise<void> {
+    const add: OrderListAutoRow[] = [];
+    const remove: { branchId: string; itemId: string }[] = [];
+    for (const { b, before } of changes) {
+      const after = b.onHand - b.reserved;
+      if (after < before && after <= b.minLevel) {
+        const qty = Math.max(b.reorderQty, b.minLevel - after, 1000);
+        add.push({ branchId: b.branchId, itemId: b.itemId, quantity: milliToDecimal(qty) });
+      } else if (after > before && after > b.minLevel) {
+        remove.push({ branchId: b.branchId, itemId: b.itemId });
+      }
+    }
+    await this.orderList.autoAdd(db, add);
+    await this.orderList.autoRemove(db, remove);
   }
 
   async addInTransit(

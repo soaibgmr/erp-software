@@ -10,9 +10,9 @@ Multi-company: see "Multi-company" in the root `CLAUDE.md`. Added for it: `platf
 
 Phase 1 modules: `users` (auth), `roles`, `branches`, `business`, `settings`, `document-sequences`, `customers`, `audit`, plus `health`.
 Phase 3 modules: `shifts`, `pos` (quote, held carts), `invoices` (charge, list/detail/print, cancel, payments, credit notes).
-Purchasing (Phase 5: `suppliers`, `purchases`, `order-list`) was **removed on 2026-11-10** at the owner's request: no suppliers, purchase orders, goods receipts, supplier bills/payments, debit notes, order list or payables. Stock comes in only through adjustments (e.g. `OPENING_STOCK`), transfers and the CSV import; `items.purchasePrice` is maintained by hand. Old `PURCHASE` / `PURCHASE_RETURN` stock ledger rows stay as history. Don't reintroduce purchase code without asking.
+Purchasing (Phase 5: `suppliers`, `purchases`, `order-list`) was **removed on 2026-11-10** at the owner's request: no suppliers, purchase orders, goods receipts, supplier bills/payments, debit notes, order list or payables. Stock comes in only through adjustments (e.g. `OPENING_STOCK`), transfers and the CSV import; `items.purchasePrice` is maintained by hand. Old `PURCHASE` / `PURCHASE_RETURN` stock ledger rows stay as history. Don't reintroduce purchase code without asking. The **order list** came back on 2026-12-15 as a plain list without suppliers or purchase orders (see below).
 Phase 6 modules: `dashboard` (KPIs, sales trend, low stock) and `reports` (all reports, GSTR-1 portal JSON, Tally XML).
-Phase 2 modules: `catalog` (item categories, brands, HSN/SAC, vehicle makes and models: one config-driven module), `items`, `labour-services`, `stock` (levels, ledger, adjustments, transfers, import).
+Phase 2 modules: `catalog` (item categories, brands, HSN/SAC, vehicle makes and models: one config-driven module), `items`, `labour-services`, `stock` (levels, ledger, adjustments, transfers, import), `order-list` (items a branch needs to order).
 
 ## Commands
 
@@ -103,6 +103,7 @@ Migrations: `init` (users + refresh_tokens), then `phase1_masters_rbac`, which r
 - **Adjustments** get a number from the `STOCK_ADJUSTMENT` series and post at once, unless their value (|qty| × purchase price) exceeds `inventory.adjustmentApprovalLimit` and the user lacks `stock.approve`; then they stay `PENDING` until approved or rejected. Status changes use a conditional `updateMany` (`where status = PENDING`) so two approvers can't both post.
 - **Transfers** (`STOCK_TRANSFER` series): dispatch posts `TRANSFER_OUT` at the sender (never negative) and raises `in_transit` at the receiver; receive (receiver's `x-branch-id` only) posts `TRANSFER_IN`; cancel (sender only) posts `TRANSFER_CANCEL`.
 - **Import:** `POST /stock/import` maps CSV headers (aliases like `Part No`, `Price`, `Qty`), validates each row with `itemImportRowSchema`, and reports per row. `commit=true` is refused while any row has errors and runs in one transaction (280 s timeout, under the function's 300 s `maxDuration` in `api/vercel.json`); `app.ts` raises the JSON body limit to 5 MB for that path only.
+- **Order list** (`order-list` module, `order_list_items`, one row per branch and item): `StockService.post` keeps it in step inside the posting transaction. A movement that lowers available stock to `min_level` or below (0 = out of stock) adds an `AUTO` row (quantity = max(reorder qty, min − available, 1); an existing row is left alone); one that raises it above `min_level` deletes the `AUTO` row. `MANUAL` rows (`POST /order-list`, which also turns an existing row MANUAL) stay until removed. Rows are working rows: hard-deleted, no `deletedAt`, no suppliers or PO links. `GET /order-list?format=csv|xlsx` downloads the whole list.
 - **Update schemas** come from `patchOf(createSchema)` in shared, not `.partial()`: zod 4 keeps `.default()` values under `.partial()`, which would reset defaulted fields on every PATCH.
 
 ## POS and invoices
@@ -119,7 +120,7 @@ Migrations: `init` (users + refresh_tokens), then `phase1_masters_rbac`, which r
 ## Dates without time
 
 - `src/common/date-only.ts` holds the `YYYY-MM-DD` helpers (`todayIn(env.APP_TIMEZONE)`, `addDays`, `daysBetween`, `toDateOnly` / `fromDateOnly` for `@db.Date` columns).
-- **Migration order:** name new migrations after the latest folder (currently `20261126100000_platform_admin_password_changed`).
+- **Migration order:** name new migrations after the latest folder (currently `20261215090000_order_list_simple`).
 
 ## Dashboard and reports
 

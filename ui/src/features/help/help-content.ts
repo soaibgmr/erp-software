@@ -481,7 +481,7 @@ export const HELP: HelpSection[] = [
             type: "steps",
             items: [
               "Open **Inventory → New item**.",
-              "Enter the **SKU**, **Item name**, unit, brand and category.",
+              "Enter the **SKU**, **Item name**, unit, brand and category. Type in **Brand** or **Category** to search; if it isn't there, click **Create brand …** (or **Create category …**) to add it on the spot.",
               "Under **Pricing & tax**, pick the **HSN code** (it sets the GST rate) and enter the **Sale price** and **MRP**. Tick **Sale price includes GST** if your price already has tax in it.",
               "Add the **Barcodes** printed on the box, or leave it empty to print labels with the SKU.",
               "Click **Save item**.",
@@ -489,7 +489,7 @@ export const HELP: HelpSection[] = [
           },
           {
             type: "p",
-            text: "To set the minimum stock and shelf location, open the item and click **Edit levels**. Items at or below the minimum show in **Low stock**.",
+            text: "To set the minimum stock, reorder quantity and shelf location, open the item and click **Edit levels**. Items at or below the minimum show in **Low stock** and go on the **Order list** when they sell down to it.",
           },
         ],
       },
@@ -551,6 +551,29 @@ export const HELP: HelpSection[] = [
           {
             type: "p",
             text: "Open the item and click **Print labels**, enter the number of **Copies** and click **Print**. Labels are 50 × 25 mm with name, SKU, price and barcode. Set the printer to 100% scale.",
+          },
+        ],
+      },
+      {
+        id: "order-list",
+        title: "Order list: what to buy",
+        blocks: [
+          {
+            type: "p",
+            text: "Open **Inventory → Order list**. When a sale or stock change takes an item down to its minimum stock (or to 0 if no minimum is set), the item is added for you, marked **Ran out**. The quantity is the item's **Reorder quantity**, or enough to get back to the minimum.",
+          },
+          {
+            type: "steps",
+            items: [
+              "To add an item yourself, click **Add item**, search for the part, enter the **Quantity to order** and an optional **Note**, and click **Add to list**. On the **Stock** tab you can also click the list button at the end of a row.",
+              "To change the quantity or note, click the row.",
+              "Click **Print** or **Download Excel** to send the list to your supplier.",
+              "Once ordered, open the row's menu and click **Remove from list**.",
+            ],
+          },
+          {
+            type: "tip",
+            text: "Items marked **Ran out** leave the list by themselves when new stock comes in. Items you added yourself stay until you remove them. Each branch has its own list.",
           },
         ],
       },

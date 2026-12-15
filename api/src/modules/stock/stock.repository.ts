@@ -72,16 +72,32 @@ export class StockRepository implements IStockRepository {
 
     // Stable lock order (branch, item) so two postings touching the same rows can't deadlock.
     const rows = await db.$queryRaw<
-      { branchId: string; itemId: string; sku: string; name: string; onHand: string; reserved: string }[]
+      {
+        branchId: string;
+        itemId: string;
+        sku: string;
+        name: string;
+        onHand: string;
+        reserved: string;
+        minLevel: string;
+        reorderQty: string;
+      }[]
     >`
       SELECT bs.branch_id AS "branchId", bs.item_id AS "itemId", i.sku, i.name,
-             bs.on_hand::text AS "onHand", bs.reserved::text AS "reserved"
+             bs.on_hand::text AS "onHand", bs.reserved::text AS "reserved",
+             bs.min_level::text AS "minLevel", bs.reorder_qty::text AS "reorderQty"
         FROM branch_stock bs
         JOIN items i ON i.id = bs.item_id
        WHERE (bs.branch_id, bs.item_id) IN (SELECT * FROM unnest(${branchIds}::uuid[], ${itemIds}::uuid[]))
        ORDER BY bs.branch_id, bs.item_id
          FOR UPDATE OF bs`;
-    return rows.map((r) => ({ ...r, onHand: toMilli(r.onHand), reserved: toMilli(r.reserved) }));
+    return rows.map((r) => ({
+      ...r,
+      onHand: toMilli(r.onHand),
+      reserved: toMilli(r.reserved),
+      minLevel: toMilli(r.minLevel),
+      reorderQty: toMilli(r.reorderQty),
+    }));
   }
 
   async insertLedger(db: Db, rows: LedgerInsert[]): Promise<void> {

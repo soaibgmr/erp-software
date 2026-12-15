@@ -15,6 +15,7 @@ import {
 } from "@erp-software/shared";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
+import { CreatableCombobox } from "@/components/ui/Combobox";
 import { PageHeader } from "@/components/ui/Controls";
 import { Checkbox, Field, FormGrid, Input, Select, Textarea } from "@/components/ui/Field";
 import { ErrorBanner, Skeleton } from "@/components/ui/States";
@@ -22,7 +23,7 @@ import { useToast } from "@/components/ui/Toast";
 import type { ItemDetail } from "@/lib/types";
 import { applyServerErrors, cn, errorMessage } from "@/lib/utils";
 import { useSettings } from "@/features/settings/api";
-import { useCatalog, useItem, useSaveItem } from "../api";
+import { useCatalog, useItem, useSaveCatalog, useSaveItem } from "../api";
 
 type FormInput = z.input<typeof itemCreateSchema>;
 type FormOutput = z.output<typeof itemCreateSchema>;
@@ -76,6 +77,20 @@ export function ItemFormPage() {
   const categories = useCatalog("categories");
   const brands = useCatalog("brands");
   const hsnCodes = useCatalog("hsnSac");
+  const saveBrand = useSaveCatalog("brands");
+  const saveCategory = useSaveCatalog("categories");
+
+  // Creates a brand or category typed in its picker; the error (e.g. the name already exists) is a toast.
+  const createMaster = async (kind: "Brand" | "Category", name: string) => {
+    try {
+      const created = await (kind === "Brand" ? saveBrand : saveCategory).mutateAsync({ body: { name } });
+      toast({ message: `${kind} ${created.name} created` });
+      return created.id;
+    } catch (err) {
+      toast({ message: errorMessage(err), tone: "error" });
+      return null;
+    }
+  };
 
   const {
     register,
@@ -203,26 +218,30 @@ export function ItemFormPage() {
                 </Field>
                 <Field label="Brand" error={errors.brandId?.message}>
                   {(p) => (
-                    <Select {...p} {...register("brandId")}>
-                      <option value="">No brand</option>
-                      {brands.data?.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </Select>
+                    <CreatableCombobox
+                      {...p}
+                      options={brands.data ?? []}
+                      loading={brands.isPending}
+                      value={String(watch("brandId") ?? "")}
+                      onChange={(v) => setValue("brandId", v, { shouldDirty: true, shouldValidate: true })}
+                      noneLabel="No brand"
+                      createLabel="Create brand"
+                      onCreate={(name) => createMaster("Brand", name)}
+                    />
                   )}
                 </Field>
                 <Field label="Category" error={errors.categoryId?.message}>
                   {(p) => (
-                    <Select {...p} {...register("categoryId")}>
-                      <option value="">No category</option>
-                      {categories.data?.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </Select>
+                    <CreatableCombobox
+                      {...p}
+                      options={categories.data ?? []}
+                      loading={categories.isPending}
+                      value={String(watch("categoryId") ?? "")}
+                      onChange={(v) => setValue("categoryId", v, { shouldDirty: true, shouldValidate: true })}
+                      noneLabel="No category"
+                      createLabel="Create category"
+                      onCreate={(name) => createMaster("Category", name)}
+                    />
                   )}
                 </Field>
                 <Field label="Description" error={errors.description?.message} className="sm:col-span-2">

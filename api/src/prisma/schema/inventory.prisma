@@ -146,6 +146,7 @@ model Item {
   barcodes      ItemBarcode[]
   compatibility ItemCompatibility[]
   stock         BranchStock[]
+  orderList     OrderListItem[]
   ledger        StockLedger[]
 
   business Business @relation(fields: [businessId], references: [id])
@@ -372,4 +373,35 @@ model StockTransferLine {
 
   @@index([transferId])
   @@map("stock_transfer_lines")
+}
+
+// ---------- Order list ----------
+
+enum OrderListSource {
+  AUTO
+  MANUAL
+
+  @@map("order_list_source")
+}
+
+// Items a branch needs to order. AUTO rows are added when a stock movement takes an item to its
+// minimum (0 = out of stock) or below, and removed when stock climbs back above it; MANUAL rows stay
+// until someone removes them. Working rows, not business records: hard-deleted, no soft delete.
+model OrderListItem {
+  id        String          @id @default(uuid()) @db.Uuid
+  branchId  String          @map("branch_id") @db.Uuid
+  itemId    String          @map("item_id") @db.Uuid
+  quantity  Decimal         @db.Decimal(12, 3)
+  note      String?         @db.VarChar(200)
+  source    OrderListSource
+  addedById String?         @map("added_by_id") @db.Uuid
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch Branch @relation(fields: [branchId], references: [id])
+  item   Item   @relation(fields: [itemId], references: [id])
+
+  @@unique([branchId, itemId])
+  @@index([branchId, createdAt])
+  @@map("order_list_items")
 }

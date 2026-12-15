@@ -101,6 +101,13 @@ import { LabourServiceRepository } from "../modules/labour-services/labour-servi
 import { LabourServiceService } from "../modules/labour-services/labour-service.service";
 import { LabourServiceController } from "../modules/labour-services/labour-service.controller";
 
+// Order list
+import type { IOrderListRepository } from "../modules/order-list/interfaces/iorder-list.repository";
+import type { IOrderListService } from "../modules/order-list/interfaces/iorder-list.service";
+import { OrderListRepository } from "../modules/order-list/order-list.repository";
+import { OrderListService } from "../modules/order-list/order-list.service";
+import { OrderListController } from "../modules/order-list/order-list.controller";
+
 // Stock
 import type { IStockRepository } from "../modules/stock/interfaces/istock.repository";
 import type { IStockDocumentRepository } from "../modules/stock/interfaces/istock-document.repository";
@@ -195,6 +202,7 @@ container.bind<IAuditRepository>(TYPES.AuditRepository).to(AuditRepository).inSi
 container.bind<ICatalogRepository>(TYPES.CatalogRepository).to(CatalogRepository).inSingletonScope();
 container.bind<IItemRepository>(TYPES.ItemRepository).to(ItemRepository).inSingletonScope();
 container.bind<ILabourServiceRepository>(TYPES.LabourServiceRepository).to(LabourServiceRepository).inSingletonScope();
+container.bind<IOrderListRepository>(TYPES.OrderListRepository).to(OrderListRepository).inSingletonScope();
 container.bind<IStockRepository>(TYPES.StockRepository).to(StockRepository).inSingletonScope();
 container.bind<IStockDocumentRepository>(TYPES.StockDocumentRepository).to(StockDocumentRepository).inSingletonScope();
 container.bind<IShiftRepository>(TYPES.ShiftRepository).to(ShiftRepository).inSingletonScope();
@@ -221,6 +229,7 @@ container.bind<IAuditService>(TYPES.AuditService).to(AuditService).inSingletonSc
 container.bind<ICatalogService>(TYPES.CatalogService).to(CatalogService).inSingletonScope();
 container.bind<IItemService>(TYPES.ItemService).to(ItemService).inSingletonScope();
 container.bind<ILabourServiceService>(TYPES.LabourServiceService).to(LabourServiceService).inSingletonScope();
+container.bind<IOrderListService>(TYPES.OrderListService).to(OrderListService).inSingletonScope();
 container.bind<IStockService>(TYPES.StockService).to(StockService).inSingletonScope();
 container.bind<IStockAdjustmentService>(TYPES.StockAdjustmentService).to(StockAdjustmentService).inSingletonScope();
 container.bind<IStockTransferService>(TYPES.StockTransferService).to(StockTransferService).inSingletonScope();
@@ -251,6 +260,7 @@ container.bind<AuditController>(TYPES.AuditController).to(AuditController).inSin
 container.bind<CatalogController>(TYPES.CatalogController).to(CatalogController).inSingletonScope();
 container.bind<ItemController>(TYPES.ItemController).to(ItemController).inSingletonScope();
 container.bind<LabourServiceController>(TYPES.LabourServiceController).to(LabourServiceController).inSingletonScope();
+container.bind<OrderListController>(TYPES.OrderListController).to(OrderListController).inSingletonScope();
 container.bind<StockController>(TYPES.StockController).to(StockController).inSingletonScope();
 container.bind<ShiftController>(TYPES.ShiftController).to(ShiftController).inSingletonScope();
 container.bind<PosController>(TYPES.PosController).to(PosController).inSingletonScope();

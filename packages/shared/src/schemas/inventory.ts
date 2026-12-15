@@ -370,3 +370,20 @@ export const stockImportSchema = z.strictObject({
     .max(MAX_IMPORT_ROWS, `At most ${MAX_IMPORT_ROWS} rows per file`),
 });
 export type StockImportInput = z.output<typeof stockImportSchema>;
+
+// ---------- Order list ----------
+
+// AUTO = added when the item ran out (or fell to its minimum); MANUAL = added by a person.
+export const ORDER_LIST_SOURCES = ["AUTO", "MANUAL"] as const;
+export type OrderListSource = (typeof ORDER_LIST_SOURCES)[number];
+
+export const orderListAddSchema = z.strictObject({
+  itemId: z.uuid("Choose an item"),
+  quantity: positiveQuantitySchema,
+  note: optionalText(200),
+});
+export const orderListUpdateSchema = patchOf(orderListAddSchema.omit({ itemId: true }));
+
+export type OrderListAddInput = z.input<typeof orderListAddSchema>;
+export type OrderListAdd = z.output<typeof orderListAddSchema>;
+export type OrderListUpdate = z.output<typeof orderListUpdateSchema>;
