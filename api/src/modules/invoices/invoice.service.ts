@@ -103,6 +103,23 @@ export class InvoiceService implements IInvoiceService {
     };
   }
 
+  async setVehicleNumber(auth: AuthContext, id: string, vehicleNumber: string | null): Promise<InvoiceDetailDto> {
+    const before = await this.getById(auth, id);
+    if (before.kind === "OPENING_BALANCE") throw conflict(`${before.number} is old dues, not a sale`);
+    if (before.status === "CANCELLED") throw conflict(`${before.number} is cancelled`);
+    if (before.vehicleNumber === vehicleNumber) return before;
+    await this.invoices.setVehicleNumber(id, vehicleNumber);
+    await this.audit.record(auth, {
+      action: "invoice.vehicle.update",
+      entity: "Invoice",
+      entityId: id,
+      branchId: before.branch.id,
+      before: { number: before.number, vehicleNumber: before.vehicleNumber },
+      after: { number: before.number, vehicleNumber },
+    });
+    return this.getById(auth, id);
+  }
+
   async cancel(auth: AuthContext, id: string, reason: string): Promise<InvoiceDetailDto> {
     const before = await this.getById(auth, id);
     if (before.status === "CANCELLED") throw conflict(`${before.number} is already cancelled`);

@@ -12,6 +12,15 @@ describe("HTTP pipeline", () => {
     expect(res.headers["x-request-id"]).toBeTruthy();
   });
 
+  it("answers an oversized body with 413, not a server error", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/login")
+      .set("content-type", "application/json")
+      .send(JSON.stringify({ identifier: "x".repeat(2 * 1024 * 1024) }));
+    expect(res.status).toBe(413);
+    expect(res.body.error.code).toBe("PAYLOAD_TOO_LARGE");
+  });
+
   it("requires the clientid header on API routes", async () => {
     const res = await request(app).get("/api/v1/customers");
     expect(res.status).toBe(401);

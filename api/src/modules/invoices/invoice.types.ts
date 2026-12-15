@@ -224,6 +224,8 @@ export interface InvoiceSummaryDto {
   customerId: string | null;
   customerName: string | null;
   customerMobile: string | null;
+  // Optional: full registration or just its last digits.
+  vehicleNumber: string | null;
   itemCount: number;
   grandTotal: string;
   paidTotal: string;
@@ -290,6 +292,8 @@ export interface InvoiceListFilter extends Omit<ListInvoicesQuery, "branchId" | 
 
 // Everything posting needs to write in one go.
 export interface CreateInvoiceData {
+  // Set by the charge so its idempotency row (written first) can point at the invoice.
+  id?: string;
   number: string;
   kind?: InvoiceKind;
   // Defaults to now (POS sales); old dues use the day they are counted from.
@@ -317,6 +321,7 @@ export interface CreateInvoiceData {
   grandTotal: string;
   paidTotal: string;
   notes: string | null;
+  vehicleNumber?: string | null;
   discountApprovedById: string | null;
   creditApprovedById: string | null;
   createdById: string;

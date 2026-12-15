@@ -54,6 +54,7 @@ export class ReportRepository implements IReportRepository {
     return this.prisma.$queryRaw<SalesInvoiceRow[]>`
       SELECT i.id, i.number, i.invoice_date AS "invoiceDate", b.code AS "branchCode",
              i.customer_name AS "customerName", i.customer_gstin AS "customerGstin", i.status::text AS status,
+             i.vehicle_number AS "vehicleNumber",
              i.taxable_total::text AS taxable, i.cgst_total::text AS cgst, i.sgst_total::text AS sgst,
              i.igst_total::text AS igst, i.round_off::text AS "roundOff", i.grand_total::text AS "grandTotal",
              i.paid_total::text AS paid, i.credited_total::text AS credited

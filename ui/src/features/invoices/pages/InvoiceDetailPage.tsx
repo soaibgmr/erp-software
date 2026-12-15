@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ChevronDown, Printer, Undo2 } from "lucide-react";
+import { ChevronDown, Pencil, Printer, Undo2 } from "lucide-react";
 import { formatINR, formatMobile, formatQty, PAYMENT_METHOD_LABELS, stateName } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Button } from "@/components/ui/Button";
@@ -13,6 +13,7 @@ import { cn, errorMessage, formatDate, formatDateTime } from "@/lib/utils";
 import { useSettings } from "@/features/settings/api";
 import { useInvoice } from "../api";
 import { CancelInvoiceDialog } from "../components/CancelInvoiceDialog";
+import { VehicleNumberDialog } from "../components/VehicleNumberDialog";
 import { InvoiceStatusBadge } from "../components/common";
 import { printMenuItems } from "../components/print-actions";
 import { CollectPaymentDialog, ReversePaymentDialog } from "../components/PaymentDialogs";
@@ -28,6 +29,7 @@ export function InvoiceDetailPage() {
   const [collecting, setCollecting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reversing, setReversing] = useState<Payment | null>(null);
+  const [editingVehicle, setEditingVehicle] = useState(false);
 
   if (query.isPending) {
     return (
@@ -152,6 +154,31 @@ export function InvoiceDetailPage() {
                     ),
                   },
                   { label: "Mobile", value: inv.customerMobile ? formatMobile(inv.customerMobile) : null },
+                  ...(oldDues
+                    ? []
+                    : [
+                        {
+                          label: "Vehicle no.",
+                          value: (
+                            <span className="inline-flex items-center gap-2">
+                              <span className={inv.vehicleNumber ? "font-medium" : "text-slate"}>
+                                {inv.vehicleNumber ?? "—"}
+                              </span>
+                              {can("invoice.create") && inv.status !== "CANCELLED" && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={inv.vehicleNumber ? "Change vehicle number" : "Add vehicle number"}
+                                  onClick={() => setEditingVehicle(true)}
+                                >
+                                  <Pencil className="size-3.5" />
+                                  {inv.vehicleNumber ? "Change" : "Add"}
+                                </Button>
+                              )}
+                            </span>
+                          ),
+                        },
+                      ]),
                   { label: "GSTIN", value: inv.customerGstin },
                   { label: "Address", value: inv.customerAddress },
                   ...(oldDues
@@ -280,6 +307,10 @@ export function InvoiceDetailPage() {
 
       <CollectPaymentDialog invoice={inv} open={collecting} onClose={() => setCollecting(false)} />
       <ReversePaymentDialog payment={reversing} onClose={() => setReversing(null)} />
+      <VehicleNumberDialog
+        invoice={editingVehicle ? { id: inv.id, number: inv.number, vehicleNumber: inv.vehicleNumber } : null}
+        onClose={() => setEditingVehicle(false)}
+      />
       <CancelInvoiceDialog
         invoice={
           cancelling

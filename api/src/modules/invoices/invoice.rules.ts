@@ -44,6 +44,23 @@ export function roundToRupee(paise: number): { totalPaise: number; roundOffPaise
   return { totalPaise, roundOffPaise: totalPaise - paise };
 }
 
+// The credit note total: rounded to the rupee, but never more than what is left of the bill
+// (rounding each note separately could otherwise credit more than the grand total), and when the
+// return closes out every line, exactly what is left, so the bill and its notes match to the paisa.
+export function creditTotal(
+  linesPaise: number,
+  inv: { grandTotal: number; creditedTotal: number },
+  allLines: { id: string; quantity: number; returned: number }[],
+  returning: { line: { id: string }; qty: number }[],
+): { totalPaise: number; roundOffPaise: number } {
+  const remaining = inv.grandTotal - inv.creditedTotal;
+  const qtyByLine = new Map<string, number>();
+  for (const r of returning) qtyByLine.set(r.line.id, (qtyByLine.get(r.line.id) ?? 0) + r.qty);
+  const closesOut = allLines.every((l) => l.quantity - l.returned - (qtyByLine.get(l.id) ?? 0) <= 0);
+  const totalPaise = closesOut ? remaining : Math.min(roundToRupee(linesPaise).totalPaise, remaining);
+  return { totalPaise, roundOffPaise: totalPaise - linesPaise };
+}
+
 // A line sold in another unit than the item's own (wire stocked in metres, sold in feet) moves stock
 // in the item's unit. stockUnit null = sold in the item's unit.
 export const stockQuantityOf = (quantity: number, unit: string, stockUnit: string | null): number =>

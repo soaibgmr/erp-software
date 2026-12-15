@@ -39,6 +39,8 @@ export interface CartState {
   customer: CustomerCredit | null;
   billDiscount: BillDiscount | null;
   heldCartId: string | null;
+  // Optional vehicle number for the bill, as typed (the server tidies it).
+  vehicleNumber: string;
   // One key per charge attempt, reused by retries until the charge succeeds; any cart change resets it.
   idempotencyKey: string;
 }
@@ -52,12 +54,14 @@ export type CartAction =
   | { type: "remove"; key: string }
   | { type: "setCustomer"; customer: CustomerCredit | null }
   | { type: "setBillDiscount"; billDiscount: BillDiscount | null }
+  | { type: "setVehicleNumber"; vehicleNumber: string }
   | {
       type: "load";
       lines: CartLine[];
       customer: CustomerCredit | null;
       billDiscount: BillDiscount | null;
       heldCartId: string | null;
+      vehicleNumber?: string | null;
     }
   | { type: "clear" };
 
@@ -78,6 +82,7 @@ export const emptyCart = (): CartState => ({
   customer: null,
   billDiscount: null,
   heldCartId: null,
+  vehicleNumber: "",
   idempotencyKey: newKey(),
 });
 
@@ -115,12 +120,15 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
       return changed({ ...state, customer: action.customer });
     case "setBillDiscount":
       return changed({ ...state, billDiscount: action.billDiscount });
+    case "setVehicleNumber":
+      return changed({ ...state, vehicleNumber: action.vehicleNumber });
     case "load":
       return changed({
         lines: action.lines,
         customer: action.customer,
         billDiscount: action.billDiscount,
         heldCartId: action.heldCartId,
+        vehicleNumber: action.vehicleNumber ?? "",
       });
     case "clear":
       return emptyCart();

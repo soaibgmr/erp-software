@@ -75,9 +75,31 @@ describe("cartReducer", () => {
     expect(new Set([a.idempotencyKey, b.idempotencyKey, c.idempotencyKey]).size).toBe(3);
   });
 
+  it("keeps the vehicle number until the bill is cleared, and a change needs a new charge key", () => {
+    const a = cartReducer(emptyCart(), { type: "add", line: oil });
+    const b = cartReducer(a, { type: "setVehicleNumber", vehicleNumber: "KL 07 CB 4412" });
+    expect(b.vehicleNumber).toBe("KL 07 CB 4412");
+    expect(b.idempotencyKey).not.toBe(a.idempotencyKey);
+    // Price quotes never carry it.
+    expect(toCartBody(b)).not.toHaveProperty("vehicleNumber");
+    expect(cartReducer(b, { type: "clear" }).vehicleNumber).toBe("");
+    const resumed = cartReducer(emptyCart(), {
+      type: "load",
+      lines: [],
+      customer: null,
+      billDiscount: null,
+      heldCartId: "held-1",
+      vehicleNumber: "4412",
+    });
+    expect(resumed.vehicleNumber).toBe("4412");
+  });
+
   it("builds the API body from ids, quantities and discounts", () => {
     let s = cartReducer(emptyCart(), { type: "add", line: oil, quantity: 1.5 });
-    s = cartReducer(s, { type: "add", line: { ...oil, kind: "LABOUR", id: "lab-1", available: null, baseAvailable: null } });
+    s = cartReducer(s, {
+      type: "add",
+      line: { ...oil, kind: "LABOUR", id: "lab-1", available: null, baseAvailable: null },
+    });
     s = cartReducer(s, { type: "setQty", key: "ITEM:item-1", quantity: "" });
     s = cartReducer(s, { type: "setBillDiscount", billDiscount: { type: "PERCENT", value: 0 } });
     expect(toCartBody(s)).toEqual({

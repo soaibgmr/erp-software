@@ -50,8 +50,13 @@ export function csvToObjects(text: string): { headers: string[]; rows: Record<st
   };
 }
 
+// Text starting with = + - @ (or a tab / CR) is run as a formula when the file is opened in Excel, so
+// a customer named =HYPERLINK(...) could leak data from the owner's sheet. Such text gets a leading
+// apostrophe; plain numbers (including negative amounts like -120.50) are left alone.
+const neutralise = (s: string) => (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(\.\d+)?$/.test(s) ? `'${s}` : s);
+
 const escapeCell = (v: unknown) => {
-  const s = v === null || v === undefined ? "" : String(v);
+  const s = v === null || v === undefined ? "" : neutralise(String(v));
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

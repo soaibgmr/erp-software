@@ -41,6 +41,7 @@ export function PaymentDialog({
   totalPaise,
   mode,
   customer,
+  vehicleNumber,
   busy,
   onClose,
   onConfirm,
@@ -49,6 +50,7 @@ export function PaymentDialog({
   totalPaise: number;
   mode: PosMode;
   customer: CustomerCredit | null;
+  vehicleNumber: string | null;
   busy: boolean;
   onClose: () => void;
   onConfirm: (payments: PaymentRow[]) => void;
@@ -60,6 +62,7 @@ export function PaymentDialog({
           totalPaise={totalPaise}
           mode={mode}
           customer={customer}
+          vehicleNumber={vehicleNumber}
           busy={busy}
           onCancel={onClose}
           onConfirm={onConfirm}
@@ -73,6 +76,7 @@ function PaymentForm({
   totalPaise,
   mode,
   customer,
+  vehicleNumber,
   busy,
   onCancel,
   onConfirm,
@@ -80,6 +84,7 @@ function PaymentForm({
   totalPaise: number;
   mode: PosMode;
   customer: CustomerCredit | null;
+  vehicleNumber: string | null;
   busy: boolean;
   onCancel: () => void;
   onConfirm: (payments: PaymentRow[]) => void;
@@ -246,6 +251,12 @@ function PaymentForm({
       </Button>
 
       <dl className="space-y-1.5 rounded-card border border-border p-4 text-body">
+        {vehicleNumber && (
+          <div className="flex justify-between">
+            <dt className="text-slate">Vehicle no.</dt>
+            <dd className="font-medium tabular">{vehicleNumber}</dd>
+          </div>
+        )}
         <div className="flex justify-between">
           <dt className="text-slate">Total</dt>
           <dd className="font-semibold tabular">{inr(totalPaise)}</dd>

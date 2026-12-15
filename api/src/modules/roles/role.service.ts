@@ -38,6 +38,7 @@ export class RoleService implements IRoleService {
   async update(auth: AuthContext, id: string, input: UpdateRoleDto): Promise<RoleResponseDto> {
     const before = await this.getById(auth, id);
     if (before.key === "OWNER") throw badRequest("The Owner role always has full access and can't be changed");
+    this.assertCanManage(auth, before.permissions);
     if (input.permissions) this.assertCanGrant(auth, input.permissions);
     if (input.name && (await this.roles.existsByName(auth.businessId, input.name, id))) {
       throw conflict(`A role named ${input.name} already exists`);
@@ -55,11 +56,21 @@ export class RoleService implements IRoleService {
   async remove(auth: AuthContext, id: string): Promise<void> {
     const before = await this.getById(auth, id);
     if (before.isSystem) throw badRequest("System roles can't be deleted");
+    this.assertCanManage(auth, before.permissions);
     if (before.userCount > 0) {
       throw conflict(`Move the ${before.userCount} user(s) with this role to another role first`);
     }
     await this.roles.softDelete(auth.businessId, id);
     await this.audit.record(auth, { action: "role.delete", entity: "Role", entityId: id, before });
+  }
+
+  // A non-owner can only change a role that has no more power than their own, so a manager can't
+  // strip or rename a stronger role (e.g. another branch manager's).
+  private assertCanManage(auth: AuthContext, current: readonly string[]) {
+    if (auth.isOwner) return;
+    if (current.some((p) => !(auth.permissions as readonly string[]).includes(p))) {
+      throw forbidden("You can only change roles whose permissions you also have");
+    }
   }
 
   // A non-owner can't create a role with more power than their own.

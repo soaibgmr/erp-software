@@ -26,6 +26,7 @@ import {
   listCreditNotesQuerySchema,
   listInvoicesQuerySchema,
   reversePaymentSchema,
+  setVehicleNumberSchema,
 } from "./invoice.schema";
 
 const str = { type: "string" };
@@ -87,6 +88,7 @@ export const salesSchemas: Record<string, SchemaObject> = {
       customerId: s,
       customerName: s,
       customerMobile: s,
+      vehicleNumber: { type: ["string", "null"], example: "KL 07 CB 4412" },
       itemCount: { type: "integer" },
       grandTotal: money("4814.00"),
       paidTotal: money("4814.00"),
@@ -349,6 +351,17 @@ export const salesPaths: Paths = {
         "Requires `invoice.cancel`. Stock returns, payments are refunded by method, the number is kept. 409 if it has credit notes.",
       parameters: [pathParam("id")],
       body: fromZod(cancelInvoiceSchema),
+      responses: { 200: success("Invoice", ref("InvoiceDetail")) },
+    }),
+  },
+  "/api/v1/invoices/{id}/vehicle-number": {
+    patch: operation({
+      tag: "Invoices",
+      summary: "Correct the vehicle number",
+      description:
+        "Requires `invoice.create`. Full registration (normalised to `KL 07 CB 4412`) or just the last digits; null clears it. Audited. 409 for cancelled bills and old dues.",
+      parameters: [pathParam("id")],
+      body: fromZod(setVehicleNumberSchema),
       responses: { 200: success("Invoice", ref("InvoiceDetail")) },
     }),
   },

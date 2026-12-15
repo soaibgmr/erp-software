@@ -39,6 +39,7 @@ const summarySelect = {
   customerId: true,
   customerName: true,
   customerMobile: true,
+  vehicleNumber: true,
   grandTotal: true,
   paidTotal: true,
   creditedTotal: true,
@@ -67,6 +68,7 @@ function toSummary(r: SummaryRow): InvoiceSummaryDto {
     customerId: r.customerId,
     customerName: r.customerName,
     customerMobile: r.customerMobile,
+    vehicleNumber: r.vehicleNumber,
     itemCount: r._count.lines,
     grandTotal: m2(r.grandTotal),
     paidTotal: m2(r.paidTotal),
@@ -128,6 +130,15 @@ export class InvoiceRepository implements IInvoiceRepository {
 
   async customerOutstanding(customerId: string): Promise<number> {
     const [row] = await this.prisma.$queryRaw<{ due: string | null }[]>`
+      SELECT COALESCE(SUM(grand_total - credited_total - paid_total), 0)::text AS due
+        FROM invoices
+       WHERE customer_id = ${customerId}::uuid AND status IN ('UNPAID', 'PARTIALLY_PAID')`;
+    return Math.max(toPaise(row?.due ?? "0"), 0);
+  }
+
+  async lockCustomerOutstanding(db: Db, customerId: string): Promise<number> {
+    await db.$queryRaw`SELECT id FROM customers WHERE id = ${customerId}::uuid FOR UPDATE`;
+    const [row] = await db.$queryRaw<{ due: string | null }[]>`
       SELECT COALESCE(SUM(grand_total - credited_total - paid_total), 0)::text AS due
         FROM invoices
        WHERE customer_id = ${customerId}::uuid AND status IN ('UNPAID', 'PARTIALLY_PAID')`;
@@ -259,6 +270,8 @@ export class InvoiceRepository implements IInvoiceRepository {
           { number: { contains: f.search, mode: "insensitive" } },
           { customerName: { contains: f.search, mode: "insensitive" } },
           ...(digits.length >= 3 ? [{ customerMobile: { contains: digits } }] : []),
+          // Vehicle numbers are stored uppercase with single spaces; "4412" finds "KL 07 CB 4412".
+          { vehicleNumber: { contains: f.search.trim().toUpperCase().replace(/\s+/g, " ") } },
         ],
       });
     }
@@ -321,6 +334,10 @@ export class InvoiceRepository implements IInvoiceRepository {
       where: { id },
       data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: userId, cancelReason: reason },
     });
+  }
+
+  async setVehicleNumber(id: string, vehicleNumber: string | null) {
+    await this.prisma.invoice.update({ where: { id }, data: { vehicleNumber } });
   }
 
   // ---------- Payments ----------

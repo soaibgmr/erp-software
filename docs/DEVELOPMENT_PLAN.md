@@ -323,7 +323,7 @@ Job cards and the workshop (vehicles, bays, technicians, estimates, service remi
 - [ ] Security: rate limits (auth, webhooks, search), helmet/CORS, dependency audit, permission matrix test (every route × every role), secrets review.
 - [ ] Audit coverage for all M12.1 actions.
 - [ ] Performance: POS search and posting load tests; slow query review; indexes.
-- [ ] Ops: Dockerfiles, compose for staging, CI/CD deploy with `prisma migrate deploy`, daily backups + restore drill, uptime and error monitoring, log retention.
+- [ ] Ops: Dockerfiles, compose for staging, CI/CD deploy with `prisma migrate deploy`, daily backups + restore drill (CI pre-migration dump and runbook done: `docs/BACKUP_AND_RESTORE.md`; Supabase PITR still to switch on), uptime and error monitoring, log retention.
 - [ ] Data migration scripts: customers, items, opening stock, outstanding balances; dry run on staging and reconciliation report.
 - [ ] UAT scripts per role; training sessions for counter and store staff; printed shortcut card.
 - [ ] Go-live checklist: series reset for the FY, printers tested, WhatsApp templates approved, GSP production credentials, rollback plan.

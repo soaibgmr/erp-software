@@ -65,6 +65,7 @@ function CreditNoteDocument({
           {inv.customerMobile && <p className="text-slate">{formatMobile(inv.customerMobile)}</p>}
           {inv.customerGstin && <p className="text-slate">GSTIN {inv.customerGstin}</p>}
           {inv.customerAddress && <p className="text-slate">{inv.customerAddress}</p>}
+          {inv.vehicleNumber && <p className="text-slate">Vehicle {inv.vehicleNumber}</p>}
         </div>
         <div className="space-y-0.5 p-3">
           <BoxLabel>Credit note</BoxLabel>

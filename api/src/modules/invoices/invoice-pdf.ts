@@ -27,6 +27,7 @@ export interface InvoicePdfInput {
     customerMobile: string | null;
     customerGstin: string | null;
     customerAddress: string | null;
+    vehicleNumber?: string | null;
     placeOfSupply: string;
     supplyType: "INTRA_STATE" | "INTER_STATE";
     lines: {
@@ -211,6 +212,7 @@ export async function buildInvoicePdf(input: InvoicePdfInput): Promise<Uint8Arra
     invoice.customerAddress,
     invoice.customerMobile && `Mobile ${invoice.customerMobile}`,
     invoice.customerGstin && `GSTIN ${invoice.customerGstin}`,
+    invoice.vehicleNumber && `Vehicle ${invoice.vehicleNumber}`,
   ]
     .filter((l): l is string => Boolean(l))
     .flatMap((l) => w.wrap(l, W * 0.55, 8.5))) {

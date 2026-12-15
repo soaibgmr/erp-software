@@ -15,6 +15,7 @@ import {
   listCreditNotesQuerySchema,
   listInvoicesQuerySchema,
   reversePaymentSchema,
+  setVehicleNumberSchema,
 } from "./invoice.schema";
 
 const controller = container.get<InvoiceController>(TYPES.InvoiceController);
@@ -54,6 +55,13 @@ invoicesRouter.post(
   cancel,
   validate({ params: idParamSchema, body: cancelInvoiceSchema }),
   controller.cancel,
+);
+// The optional vehicle number can be corrected after billing (it isn't part of the GST invoice data).
+invoicesRouter.patch(
+  "/:id/vehicle-number",
+  create,
+  validate({ params: idParamSchema, body: setVehicleNumberSchema }),
+  controller.setVehicleNumber,
 );
 invoicesRouter.post(
   "/:id/payments",

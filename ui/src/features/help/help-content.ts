@@ -134,6 +134,7 @@ export const HELP: HelpSection[] = [
               "Add items: scan the barcode, or type part of the name, SKU or OEM number in the search box (`F3` or `/`) and press `Enter` to add the first match. Use the **Labour** chip for labour charges.",
               "Change a quantity with `+` and `−`, or select the line and press `Enter` to type it. `Del` removes the selected line.",
               "Selling wire or anything else stocked in metres or feet? Click **m** or **ft** on the line to choose how the customer is buying. The price changes to match, and stock still goes down in the item's own unit.",
+              "**Vehicle no.** (optional, under the customer): type the full number (KL 07 AB 1234) or just the last digits (1234). It prints on the bill, shows in the Sales register, and you can search **Invoices** by it. Forgot it? Open the invoice and click **Add** next to **Vehicle no.**",
               "Choose how they pay: **Cash** (`Alt+1`), **UPI** (`Alt+2`), **Card** (`Alt+3`) or **Pay later** (`Alt+4`).",
               "Press `F12` (or click **Charge**). Check the amounts in the payment box and press `Enter` to charge.",
             ],
@@ -720,7 +721,7 @@ export const HELP: HelpSection[] = [
         blocks: [
           {
             type: "p",
-            text: "**Settings → Number series** sets the prefix and digits for invoices (INV), credit notes (CN), adjustments, transfers and old dues, per branch. Numbers restart every financial year (April–March) and never skip. A series that is in use is locked until the next year.",
+            text: "**Settings → Number series** sets the prefix and digits for invoices (INV), credit notes (CN), adjustments, transfers and old dues, per branch. Numbers restart every financial year (April–March) and never skip. A series that is in use is locked until the next year. GST needs invoice and credit note numbers that never repeat, so each branch gets its own prefix: the first branch keeps INV and CN, and a newer branch gets the prefix plus its code's letters (for example INVBR). Two branches can't use the same invoice or credit note prefix.",
           },
         ],
       },

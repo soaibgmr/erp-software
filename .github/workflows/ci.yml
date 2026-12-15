@@ -16,6 +16,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The workflow only reads the repo; deploys use the Vercel token, not GITHUB_TOKEN.
+permissions:
+  contents: read
+
+# One run per branch at a time, end to end (check → migrate → deploy), so a second quick push to main
+# can't migrate before the first one has deployed. PR runs are superseded by newer pushes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -48,6 +58,44 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Live only: an encrypted pg_dump of the database right before migrating, kept 14 days as a
+      # workflow artifact, so a bad migration can be undone (restore steps: docs/BACKUP_AND_RESTORE.md).
+      # Only when migrations are pending. Needs the BACKUP_PASSPHRASE secret in the "production"
+      # environment; without it the step warns and skips. This is not a substitute for Supabase's own
+      # daily backups / PITR.
+      - name: Check for pending migrations
+        id: pending
+        if: github.ref == 'refs/heads/main'
+        working-directory: api
+        env:
+          APP_ENV: live
+          NODE_ENV: production
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          if npx prisma migrate status > status.txt 2>&1; then echo "pending=false" >> "$GITHUB_OUTPUT"; else echo "pending=true" >> "$GITHUB_OUTPUT"; fi
+          tail -5 status.txt
+      - name: Back up the database before migrating
+        if: github.ref == 'refs/heads/main' && steps.pending.outputs.pending == 'true'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::warning::BACKUP_PASSPHRASE is not set: migrating live without a pre-migration backup"
+            exit 0
+          fi
+          set -o pipefail
+          docker run --rm -e DIRECT_URL postgres:17 sh -c 'pg_dump --format=custom --no-owner --no-privileges "$DIRECT_URL"' \
+            | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_PASSPHRASE -out pre-migrate.dump.enc
+          ls -lh pre-migrate.dump.enc
+      - name: Keep the backup
+        if: github.ref == 'refs/heads/main' && steps.pending.outputs.pending == 'true' && hashFiles('pre-migrate.dump.enc') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pre-migrate-${{ github.sha }}
+          path: pre-migrate.dump.enc
+          retention-days: 14
+          if-no-files-found: ignore
       # Direct (non-pooled, port 5432) Supabase connection; prisma.config.ts reads DIRECT_URL
       # from the job's GitHub environment (live for main, staging for dev).
       - name: Apply migrations

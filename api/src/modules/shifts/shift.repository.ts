@@ -2,6 +2,7 @@ import { inject, injectable } from "inversify";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { toPaise } from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
+import type { Db } from "../../common/prisma-types";
 import type { Paginated } from "../../common/pagination";
 import { loadUserNames } from "../../common/user-names";
 import type { IShiftRepository } from "./interfaces/ishift.repository";
@@ -62,8 +63,9 @@ export class ShiftRepository implements IShiftRepository {
   async close(
     id: string,
     data: { counted: Record<string, string>; expected: Record<string, string>; note: string | null },
+    db: Db = this.prisma,
   ) {
-    const { count } = await this.prisma.shift.updateMany({
+    const { count } = await db.shift.updateMany({
       where: { id, status: "OPEN" },
       data: {
         status: "CLOSED",
@@ -76,13 +78,21 @@ export class ShiftRepository implements IShiftRepository {
     return count > 0;
   }
 
-  async paymentTotals(shiftId: string) {
-    const rows = await this.prisma.payment.groupBy({ by: ["mode"], where: { shiftId }, _sum: { amount: true } });
+  async lock(db: Db, id: string, mode: "share" | "update") {
+    const rows =
+      mode === "share"
+        ? await db.$queryRaw<{ status: string }[]>`SELECT status::text FROM shifts WHERE id = ${id}::uuid FOR SHARE`
+        : await db.$queryRaw<{ status: string }[]>`SELECT status::text FROM shifts WHERE id = ${id}::uuid FOR UPDATE`;
+    return rows[0]?.status === "OPEN";
+  }
+
+  async paymentTotals(shiftId: string, db: Db = this.prisma) {
+    const rows = await db.payment.groupBy({ by: ["mode"], where: { shiftId }, _sum: { amount: true } });
     return rows.map((r) => ({ mode: r.mode, amountPaise: toPaise((r._sum.amount ?? 0).toString()) }));
   }
 
-  async invoiceStats(shiftId: string) {
-    const [row] = await this.prisma.$queryRaw<{ count: bigint; total: string; cancelled: bigint; credit: string }[]>`
+  async invoiceStats(shiftId: string, db: Db = this.prisma) {
+    const [row] = await db.$queryRaw<{ count: bigint; total: string; cancelled: bigint; credit: string }[]>`
       SELECT COUNT(*) FILTER (WHERE status <> 'CANCELLED') AS count,
              COALESCE(SUM(grand_total) FILTER (WHERE status <> 'CANCELLED'), 0)::text AS total,
              COUNT(*) FILTER (WHERE status = 'CANCELLED') AS cancelled,

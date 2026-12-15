@@ -11,7 +11,7 @@ ERP Software: POS billing, customers' dues, inventory and GST reports for multi-
 | `api/` | Express 5 + Prisma 7 + PostgreSQL REST API. **Read `api/CLAUDE.md` before touching the API**: it documents the module layout, DI rules, request pipeline, stock ledger and POS/invoice flows in detail. |
 | `ui/` | React 19 + Vite + Tailwind 4 SPA (TanStack Query, React Hook Form, react-router). |
 | `packages/shared/` | `@erp-software/shared`: zod schemas, permission catalog, GST/pricing engine, money/quantity helpers, Indian formatting. Used by both api and ui. |
-| `docs/` | `PRD.md`, `DEVELOPMENT_PLAN.md`, `DESIGN_PATTERNS.md` (where each pattern applies), `DESIGN_SYSTEM.md` (tokens, components, print layout). Parts of DESIGN_PATTERNS describe planned work (job cards, outbox worker, Zustand); check the code before assuming something exists. |
+| `docs/` | `PRD.md`, `DEVELOPMENT_PLAN.md`, `DESIGN_PATTERNS.md` (where each pattern applies), `DESIGN_SYSTEM.md` (tokens, components, print layout), `BACKUP_AND_RESTORE.md` (backups, restore, expand/contract migrations). Parts of DESIGN_PATTERNS describe planned work (job cards, outbox worker, Zustand); check the code before assuming something exists. |
 
 ## Commands
 

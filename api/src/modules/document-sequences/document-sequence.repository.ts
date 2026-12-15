@@ -11,6 +11,27 @@ const rowSelect = { docType: true, financialYear: true, prefix: true, padding: t
 export class DocumentSequenceRepository implements IDocumentSequenceRepository {
   constructor(@inject(TYPES.PrismaClient) private readonly prisma: PrismaClient) {}
 
+  async siblingPrefixes(branchId: string, docType: DocumentType, financialYear: number, db: Db = this.prisma) {
+    const self = await db.branch.findUnique({
+      where: { id: branchId },
+      select: { businessId: true, code: true, createdAt: true },
+    });
+    if (!self) return { self: null, others: [] };
+    const rows = await db.documentSequence.findMany({
+      where: {
+        docType,
+        financialYear: { gte: financialYear - 1, lte: financialYear },
+        branchId: { not: branchId },
+        branch: { businessId: self.businessId },
+      },
+      select: { prefix: true, branch: { select: { createdAt: true } } },
+    });
+    return {
+      self: { code: self.code, createdAt: self.createdAt },
+      others: rows.map((r) => ({ prefix: r.prefix, branchCreatedAt: r.branch.createdAt })),
+    };
+  }
+
   findForYear(branchId: string, financialYear: number): Promise<DocumentSequenceRow[]> {
     return this.prisma.documentSequence.findMany({ where: { branchId, financialYear }, select: rowSelect });
   }

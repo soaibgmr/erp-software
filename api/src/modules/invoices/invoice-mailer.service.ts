@@ -51,6 +51,7 @@ export class InvoiceMailer implements IInvoiceMailer {
       dueDate: invoice.dueDate ? new Date(invoice.dueDate) : null,
       customerName: invoice.customerName,
       customerGstin: invoice.customerGstin,
+      vehicleNumber: invoice.vehicleNumber,
       lines: invoice.lines,
       discountTotal: invoice.discountTotal,
       taxableTotal: invoice.taxableTotal,

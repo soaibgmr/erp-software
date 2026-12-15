@@ -23,6 +23,9 @@ export interface IInvoiceRepository {
   findSaleLabour(businessId: string, ids: string[]): Promise<SaleLabourRow[]>;
   // Σ balance due of the customer's open invoices, in paise.
   customerOutstanding(customerId: string): Promise<number>;
+  // Locks the customer row (SELECT … FOR UPDATE) and returns their dues, read on that transaction, so
+  // two counters selling on credit to the same customer at once can't both pass the limit check.
+  lockCustomerOutstanding(db: Db, customerId: string): Promise<number>;
 
   // ---- Invoices ----
   create(db: Db, data: CreateInvoiceData): Promise<{ id: string }>;
@@ -36,6 +39,7 @@ export interface IInvoiceRepository {
     data: { paidPaise: number; creditedPaise: number; status: StoredInvoiceStatus },
   ): Promise<void>;
   markCancelled(db: Db, id: string, userId: string, reason: string): Promise<void>;
+  setVehicleNumber(id: string, vehicleNumber: string | null): Promise<void>;
 
   // ---- Payments ----
   createPayment(db: Db, data: CreatePaymentData): Promise<{ id: string }>;

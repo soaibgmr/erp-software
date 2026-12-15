@@ -1,9 +1,11 @@
 import { inject, injectable } from "inversify";
 import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { waitUntil } from "@vercel/functions";
 import { formatMobile } from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
 import { env } from "../../config/env";
+import { logger } from "../../config/logger";
 import { BCRYPT_ROUNDS } from "../../common/constants";
 import { badRequest, fieldErrors } from "../../common/http-error";
 import type { IUnitOfWork } from "../../common/unit-of-work";
@@ -99,6 +101,14 @@ export class AccountService implements IAccountService {
   }
 
   async forgotPassword(identifier: string): Promise<void> {
+    // Answered at once and the work done in the background, so the response time doesn't tell
+    // whether the account exists. waitUntil keeps a serverless function alive until it's done.
+    waitUntil(
+      this.sendResetLink(identifier).catch((err: unknown) => logger.error({ err }, "Password reset email failed")),
+    );
+  }
+
+  private async sendResetLink(identifier: string): Promise<void> {
     const user = await this.users.findContactByIdentifier(identifier);
     // No account, or no email to send to: say nothing (the owner can reset staff passwords).
     if (!user?.email) return;

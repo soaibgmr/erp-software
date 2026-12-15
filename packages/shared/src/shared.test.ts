@@ -13,6 +13,7 @@ import {
   gstinCheckChar,
   isValidMobile,
   normalizeRegNumber,
+  vehicleNumberSchema,
   numberToIndianWords,
   supplyTypeFor,
   SYSTEM_ROLES,
@@ -135,6 +136,18 @@ describe("registration numbers", () => {
     expect(normalizeRegNumber("KL 41 F 2290")).toBe("KL 41 F 2290");
     expect(normalizeRegNumber("22BH1234AA")).toBe("22 BH 1234 AA");
     expect(normalizeRegNumber("hello")).toBeNull();
+  });
+
+  it("vehicle number on a bill: full number tidied, last digits kept, blank is none", () => {
+    const parse = (v: string) => vehicleNumberSchema.parse(v);
+    expect(parse("kl07cb4412")).toBe("KL 07 CB 4412");
+    expect(parse(" 22bh1234aa ")).toBe("22 BH 1234 AA");
+    expect(parse("4412")).toBe("4412");
+    expect(parse("cb  4412")).toBe("CB 4412");
+    expect(parse("   ")).toBeNull();
+    expect(vehicleNumberSchema.parse(undefined)).toBeUndefined();
+    expect(vehicleNumberSchema.safeParse("1234567890123456").success).toBe(false);
+    expect(vehicleNumberSchema.safeParse("KL@07").success).toBe(false);
   });
 });
 

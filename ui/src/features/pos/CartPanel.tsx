@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Minus, Percent, Plus, ShoppingCart, Tag, Trash2, UserRound } from "lucide-react";
 import {
+  cleanVehicleNumber,
   formatINR,
   formatMobile,
   formatQty,
   sellUnitsFor,
+  VEHICLE_NUMBER_MAX,
+  VEHICLE_NUMBER_PATTERN,
   unitShort,
   type PricedCart,
   type SupplyType,
@@ -77,6 +80,12 @@ export function CartPanel({
   return (
     <aside className="flex min-h-0 flex-col rounded-card border border-border bg-surface" aria-label="Cart">
       <CustomerBox customer={cart.customer} onChange={(customer) => dispatch({ type: "setCustomer", customer })} />
+      {cart.customer && (
+        <VehicleNumberBox
+          value={cart.vehicleNumber}
+          onChange={(vehicleNumber) => dispatch({ type: "setVehicleNumber", vehicleNumber })}
+        />
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {cart.lines.length === 0 ? (
@@ -369,6 +378,43 @@ function CustomerBox({
       <Button size="sm" variant="outline" onClick={() => onChange(null)}>
         Change
       </Button>
+    </div>
+  );
+}
+
+// Optional vehicle number for the bill: the full number or just the last digits.
+function VehicleNumberBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const cleaned = cleanVehicleNumber(value);
+  const invalid = cleaned !== null && (cleaned.length > VEHICLE_NUMBER_MAX || !VEHICLE_NUMBER_PATTERN.test(cleaned));
+  return (
+    <div className="border-b border-border px-4 py-2">
+      <div className="flex items-center gap-3">
+        <label htmlFor="pos-vehicle-number" className="shrink-0 text-helper font-medium text-slate">
+          Vehicle no.
+        </label>
+        <Input
+          id="pos-vehicle-number"
+          value={value}
+          maxLength={20}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="KL 07 AB 1234 or 1234 (optional)"
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? "pos-vehicle-number-error" : undefined}
+          className={cn("h-8 uppercase", invalid && "border-danger")}
+          onChange={(e) => onChange(e.target.value.toUpperCase())}
+          // A full number is shown the way it will print (KL 07 CB 4412).
+          onBlur={() => !invalid && onChange(cleaned ?? "")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+          }}
+        />
+      </div>
+      {invalid && (
+        <p id="pos-vehicle-number-error" className="mt-1 text-helper text-danger">
+          Letters and digits only, up to {VEHICLE_NUMBER_MAX}
+        </p>
+      )}
     </div>
   );
 }

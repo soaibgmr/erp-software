@@ -213,7 +213,8 @@ export const userPaths: Paths = {
     patch: operation({
       tag: me,
       summary: "Change password",
-      description: "Checks the current password and revokes all refresh tokens.",
+      description:
+        "Checks the current password and revokes all refresh tokens; access tokens issued before the change stop working, so every device (this one too) signs in again.",
       body: fromZod(changePasswordSchema),
       responses: { 200: success("Password changed", empty) },
     }),

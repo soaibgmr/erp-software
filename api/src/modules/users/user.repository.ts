@@ -86,6 +86,7 @@ export class UserRepository implements IUserRepository {
         id: true,
         status: true,
         businessId: true,
+        passwordChangedAt: true,
         business: { select: { status: true } },
         role: { select: { id: true, key: true, permissions: true } },
         branches: { where: { branch: { deletedAt: null, isActive: true } }, select: { branchId: true } },
@@ -109,6 +110,7 @@ export class UserRepository implements IUserRepository {
       businessStatus: row.business.status,
       role: row.role,
       branchIds,
+      passwordChangedAt: row.passwordChangedAt,
     };
   }
 
@@ -195,7 +197,10 @@ export class UserRepository implements IUserRepository {
   }
 
   async updatePasswordHash(id: string, passwordHash: string): Promise<boolean> {
-    const { count } = await this.prisma.user.updateMany({ where: { id, deletedAt: null }, data: { passwordHash } });
+    const { count } = await this.prisma.user.updateMany({
+      where: { id, deletedAt: null },
+      data: { passwordHash, passwordChangedAt: new Date() },
+    });
     return count > 0;
   }
 

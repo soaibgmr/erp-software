@@ -287,6 +287,37 @@ describe("ReportService", () => {
     expect(t.totals).toMatchObject({ total: "175.00", documents: 3 });
   });
 
+  it("the sales register lists each bill's vehicle number", async () => {
+    const row = {
+      id: "i1",
+      number: "INV-26-00001",
+      invoiceDate: new Date("2026-11-09T06:00:00Z"),
+      branchCode: "MAIN",
+      customerName: "Ravi",
+      customerGstin: null,
+      vehicleNumber: "KL 07 CB 4412",
+      status: "PAID",
+      taxable: "100.00",
+      cgst: "9.00",
+      sgst: "9.00",
+      igst: "0.00",
+      roundOff: "0.00",
+      grandTotal: "118.00",
+      paid: "118.00",
+      credited: "0.00",
+    };
+    const s = service({ salesInvoices: async () => [row] });
+    const result = await s.run(
+      authFor("owner"),
+      ids.branchA,
+      "sales-register",
+      reportQuerySchema.parse({ groupBy: "invoice", from: "2026-11-01", to: "2026-11-09" }),
+    );
+    const t = result.tables[0]!;
+    expect(t.columns.map((c) => c.label)).toContain("Vehicle no.");
+    expect(t.rows[0]).toMatchObject({ customer: "Ravi", vehicleNumber: "KL 07 CB 4412" });
+  });
+
   it("GSTR-1 needs one GSTIN across the branches in scope", async () => {
     const s = service(
       { businessName: async () => ({ legalName: "X", gstin: "32BBBBB0000B1Z5" }) },

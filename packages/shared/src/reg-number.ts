@@ -17,3 +17,18 @@ export function normalizeRegNumber(input: string): string | null {
 }
 
 export const isValidRegNumber = (input: string) => normalizeRegNumber(input) !== null;
+
+// Vehicle number on a bill: optional and free-form. The cashier may type the full registration or just
+// its last digits. Uppercased with single spaces; a full registration is stored in its standard form
+// ("kl07cb4412" -> "KL 07 CB 4412"), anything else as typed ("4412"). Empty -> null.
+export const VEHICLE_NUMBER_MAX = 15;
+export const VEHICLE_NUMBER_PATTERN = /^[A-Z0-9][A-Z0-9 /-]*$/;
+
+export function cleanVehicleNumber(input: string): string | null {
+  const text = input.trim().toUpperCase().replace(/\s+/g, " ");
+  if (!text) return null;
+  // Only something as long as a full registration (KL071234 is the shortest real one) is reformatted,
+  // so a partial like "CB 4412" isn't misread as state CB, RTO 44.
+  const full = text.replace(/[^A-Z0-9]/g, "").length >= 8 ? normalizeRegNumber(text) : null;
+  return full ?? text;
+}
