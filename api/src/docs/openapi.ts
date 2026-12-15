@@ -10,6 +10,7 @@ import { salesPaths, salesSchemas } from "../modules/invoices/invoice.docs";
 import { posScannerPaths, posScannerSchemas } from "../modules/pos-scanner/pos-scanner.docs";
 import { itemPaths, itemSchemas } from "../modules/items/item.docs";
 import { labourServicePaths, labourServiceSchemas } from "../modules/labour-services/labour-service.docs";
+import { orderListPaths, orderListSchemas } from "../modules/order-list/order-list.docs";
 import { rolePaths, roleSchemas } from "../modules/roles/role.docs";
 import { settingsPaths, settingsSchemas } from "../modules/settings/settings.docs";
 import { stockPaths, stockSchemas } from "../modules/stock/stock.docs";
@@ -59,6 +60,7 @@ export const openApiDocument = {
     { name: "Catalog", description: "Item categories, brands, HSN/SAC codes, vehicle makes and models." },
     { name: "Items", description: "Part master and the POS part search." },
     { name: "Labour services" },
+    { name: "Order list", description: "Items a branch needs to order: added when they run out, or by hand." },
     { name: "Shifts", description: "Counter sessions: opening cash, counted vs expected at close." },
     { name: "POS", description: "Cart pricing and held carts." },
     { name: "Phone scanner", description: "Pair a phone as a camera barcode scanner for the POS. The PC polls the scans." },
@@ -82,6 +84,7 @@ export const openApiDocument = {
     ...itemPaths,
     ...labourServicePaths,
     ...stockPaths,
+    ...orderListPaths,
     ...salesPaths,
     ...posScannerPaths,
     ...dashboardPaths,
@@ -132,6 +135,7 @@ export const openApiDocument = {
       ...itemSchemas,
       ...labourServiceSchemas,
       ...stockSchemas,
+      ...orderListSchemas,
       ...salesSchemas,
       ...posScannerSchemas,
       ...dashboardSchemas,

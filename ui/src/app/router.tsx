@@ -30,6 +30,7 @@ import { ItemDetailPage } from "@/features/inventory/pages/ItemDetailPage";
 import { ItemFormPage } from "@/features/inventory/pages/ItemFormPage";
 import { LabelsPrintPage } from "@/features/inventory/pages/LabelsPrintPage";
 import { LabourServicesPage } from "@/features/inventory/pages/LabourServicesPage";
+import { OrderListPage } from "@/features/inventory/pages/OrderListPage";
 import { MastersPage } from "@/features/inventory/pages/MastersPage";
 import { StockPage } from "@/features/inventory/pages/StockPage";
 import { TransferDetailPage } from "@/features/inventory/pages/TransferDetailPage";
@@ -45,6 +46,7 @@ import { ShiftsPage } from "@/features/invoices/pages/ShiftsPage";
 import { PosPage } from "@/features/pos/PosPage";
 import { CreditNotePrintPage } from "@/features/print/CreditNotePrintPage";
 import { InvoicePrintPage } from "@/features/print/InvoicePrintPage";
+import { OrderListPrintPage } from "@/features/print/OrderListPrintPage";
 import { ProfilePage } from "@/features/home/ProfilePage";
 import { AuditLogPage } from "@/features/settings/AuditLogPage";
 import { BillingSettingsPage } from "@/features/settings/BillingSettingsPage";
@@ -163,6 +165,14 @@ export const router = createBrowserRouter([
               </Guard>
             ),
           },
+          {
+            path: "print/order-list",
+            element: (
+              <Guard permissions={inventoryView}>
+                <OrderListPrintPage />
+              </Guard>
+            ),
+          },
           // ?format=a4 (default) | thermal
           {
             path: "print/invoice/:id",
@@ -251,6 +261,7 @@ export const router = createBrowserRouter([
                   guarded("transfers", inventoryView, <TransfersPage />),
                   guarded("transfers/new", inventoryManage, <TransferFormPage />),
                   guarded("transfers/:id", inventoryView, <TransferDetailPage />),
+                  guarded("order-list", inventoryView, <OrderListPage />),
                   guarded("labour", inventoryView, <LabourServicesPage />),
                   guarded("masters", inventoryManage, <MastersPage />),
                 ],

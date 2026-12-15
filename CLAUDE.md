@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-ERP Software: POS billing, customers' dues, inventory and GST reports for multi-branch automobile parts shops in India. Workshop/job cards and purchasing (suppliers, purchase orders, goods receipts, supplier bills, payables) were deliberately removed; don't add them back without asking. An npm-workspaces monorepo:
+ERP Software: POS billing, customers' dues, inventory and GST reports for multi-branch automobile parts shops in India. Workshop/job cards and purchasing (suppliers, purchase orders, goods receipts, supplier bills, payables) were deliberately removed; don't add them back without asking. The **Order list** (Inventory → Order list: items added when they run out, or by hand; print / Excel) is back since 2026-12-15, deliberately without suppliers or purchase orders. An npm-workspaces monorepo:
 
 | Folder | What |
 |---|---|

@@ -69,6 +69,7 @@ model Branch {
   users            UserBranch[]
   sequences        DocumentSequence[]
   stock            BranchStock[]
+  orderList        OrderListItem[]
   stockLedger      StockLedger[]
   stockAdjustments StockAdjustment[]
   transfersOut     StockTransfer[]    @relation("TransferFrom")

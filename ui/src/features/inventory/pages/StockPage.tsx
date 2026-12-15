@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Package, Plus, Search, Upload } from "lucide-react";
+import { ListPlus, Package, Plus, Search, Upload } from "lucide-react";
 import { formatINR, formatQty, type StockStatus } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
-import { Button } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Chip, PageHeader } from "@/components/ui/Controls";
 import { DataTable, Pagination, type Column } from "@/components/ui/DataTable";
@@ -13,6 +13,8 @@ import { useDebounced } from "@/lib/hooks";
 import type { StockRow } from "@/lib/types";
 import { useCatalog, useStock } from "../api";
 import { InventoryTabs, StockBadge } from "../components/common";
+import { OrderListDialog } from "../components/OrderListDialog";
+import { suggestedOrderQty, type OrderListTarget } from "../components/order-list";
 
 const STATUS_CHIPS: { value: StockStatus | undefined; label: string }[] = [
   { value: undefined, label: "All" },
@@ -59,6 +61,7 @@ export function StockPage() {
   });
   const filtered = Boolean(debounced || categoryId || brandId || status);
   const manage = can("inventory.manage");
+  const [ordering, setOrdering] = useState<OrderListTarget | null>(null);
 
   const setParam = (key: string, value: string | undefined) =>
     setParams((p) => {
@@ -130,6 +133,28 @@ export function StockPage() {
       align: "right",
       cell: (r) => <span className="whitespace-nowrap">{formatINR(r.salePrice, { exact: true })}</span>,
     },
+    // The order list belongs to the current branch, so the action is hidden in the all-branches view.
+    ...(manage && !allBranches
+      ? [
+          {
+            key: "order",
+            header: "",
+            align: "right" as const,
+            cell: (r: StockRow) => (
+              <IconButton
+                label={`Add ${r.name} to the order list`}
+                className="size-8"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOrdering({ item: { id: r.itemId, name: r.name, sku: r.sku }, quantity: suggestedOrderQty(r) });
+                }}
+              >
+                <ListPlus className="size-4" />
+              </IconButton>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -261,6 +286,7 @@ export function StockPage() {
         />
         <Pagination meta={query.data?.meta} onPage={(p) => setParam("page", String(p))} />
       </Card>
+      <OrderListDialog target={ordering} onClose={() => setOrdering(null)} />
     </>
   );
 }

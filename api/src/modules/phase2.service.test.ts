@@ -15,6 +15,7 @@ import type { ISettingsService } from "./settings/interfaces/isettings.service";
 import type { IStockDocumentRepository } from "./stock/interfaces/istock-document.repository";
 import type { IStockRepository } from "./stock/interfaces/istock.repository";
 import type { IStockService } from "./stock/interfaces/istock.service";
+import type { IOrderListRepository } from "./order-list/interfaces/iorder-list.repository";
 import { StockAdjustmentService } from "./stock/stock-adjustment.service";
 import { StockImportService } from "./stock/stock-import.service";
 import { StockService } from "./stock/stock.service";
@@ -51,8 +52,13 @@ function settings(overrides: { allowNegativeStock?: boolean; adjustmentApprovalL
 
 // In-memory branch_stock + ledger with the same contract as StockRepository.
 class FakeStockRepo {
-  balances = new Map<string, { onHand: number; reserved: number; inTransit: number }>();
+  balances = new Map<
+    string,
+    { onHand: number; reserved: number; inTransit: number; minLevel?: number; reorderQty?: number }
+  >();
   ledger: LedgerInsert[] = [];
+  // order_list_items keyed by branch:item.
+  orderList = new Map<string, { quantity: string; source: "AUTO" | "MANUAL" }>();
   key = (b: string, i: string) => `${b}:${i}`;
 
   repo(): IStockRepository {
@@ -68,6 +74,8 @@ class FakeStockRepo {
             name: `Item ${p.itemId.slice(-1)}`,
             onHand: b.onHand,
             reserved: b.reserved,
+            minLevel: b.minLevel ?? 0,
+            reorderQty: b.reorderQty ?? 0,
           };
         }),
       insertLedger: async (_db, rows) => {
@@ -94,10 +102,27 @@ class FakeStockRepo {
           })),
     });
   }
+
+  orderListRepo(): IOrderListRepository {
+    return stub<IOrderListRepository>({
+      autoAdd: async (_db, rows) => {
+        for (const r of rows) {
+          const k = this.key(r.branchId, r.itemId);
+          if (!this.orderList.has(k)) this.orderList.set(k, { quantity: r.quantity, source: "AUTO" });
+        }
+      },
+      autoRemove: async (_db, pairs) => {
+        for (const p of pairs) {
+          const k = this.key(p.branchId, p.itemId);
+          if (this.orderList.get(k)?.source === "AUTO") this.orderList.delete(k);
+        }
+      },
+    });
+  }
 }
 
 function stockService(fake: FakeStockRepo) {
-  return new StockService(fake.repo(), stub<IBranchRepository>({}), new FakeAudit());
+  return new StockService(fake.repo(), stub<IBranchRepository>({}), new FakeAudit(), fake.orderListRepo());
 }
 const strict = { allowNegative: false };
 
@@ -222,6 +247,50 @@ function adjustmentService(limit: number) {
   );
   return { svc, fake, created, decided };
 }
+
+describe("StockService.post (order list)", () => {
+  const k = `${ids.branchA}:${item1}`;
+
+  it("adds an item when it runs out and removes it when stock comes back", async () => {
+    const fake = new FakeStockRepo();
+    const svc = stockService(fake);
+    await svc.post(tx, { userId: ids.owner }, [move(2)], strict);
+    expect(fake.orderList.size).toBe(0);
+
+    await svc.post(tx, { userId: ids.owner }, [move(-2)], strict);
+    expect(fake.orderList.get(k)).toEqual({ quantity: "1.000", source: "AUTO" });
+
+    await svc.post(tx, { userId: ids.owner }, [move(5)], strict);
+    expect(fake.orderList.has(k)).toBe(false);
+  });
+
+  it("uses the minimum and reorder quantity", async () => {
+    const fake = new FakeStockRepo();
+    fake.balances.set(k, { onHand: toMilli(10), reserved: 0, inTransit: 0, minLevel: toMilli(4), reorderQty: toMilli(12) });
+    const svc = stockService(fake);
+    await svc.post(tx, { userId: ids.owner }, [move(-5)], strict);
+    expect(fake.orderList.size).toBe(0);
+    await svc.post(tx, { userId: ids.owner }, [move(-2)], strict);
+    expect(fake.orderList.get(k)?.quantity).toBe("12.000");
+    // Back to 4 = still at the minimum: stays on the list.
+    await svc.post(tx, { userId: ids.owner }, [move(1)], strict);
+    expect(fake.orderList.has(k)).toBe(true);
+  });
+
+  it("orders enough to reach the minimum when no reorder quantity is set", async () => {
+    const fake = new FakeStockRepo();
+    fake.balances.set(k, { onHand: toMilli(3), reserved: 0, inTransit: 0, minLevel: toMilli(5) });
+    await stockService(fake).post(tx, { userId: ids.owner }, [move(-3)], strict);
+    expect(fake.orderList.get(k)?.quantity).toBe("5.000");
+  });
+
+  it("keeps items added by hand when stock comes back", async () => {
+    const fake = new FakeStockRepo();
+    fake.orderList.set(k, { quantity: "3.000", source: "MANUAL" });
+    await stockService(fake).post(tx, { userId: ids.owner }, [move(8)], strict);
+    expect(fake.orderList.get(k)?.source).toBe("MANUAL");
+  });
+});
 
 describe("StockAdjustmentService approval", () => {
   // 30 × ₹100 = ₹3,000

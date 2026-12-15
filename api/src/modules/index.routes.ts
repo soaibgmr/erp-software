@@ -21,6 +21,7 @@ import { healthRouter } from "./health/health.routes";
 import { creditNotesRouter, invoicesRouter, paymentsRouter } from "./invoices/invoice.routes";
 import { itemsRouter } from "./items/item.routes";
 import { labourServicesRouter } from "./labour-services/labour-service.routes";
+import { orderListRouter } from "./order-list/order-list.routes";
 import { permissionsRouter, rolesRouter } from "./roles/role.routes";
 import { posRouter } from "./pos/pos.routes";
 import { phoneScannerRouter, posScanSessionsRouter } from "./pos-scanner/pos-scanner.routes";
@@ -70,6 +71,7 @@ apiRoutes.use("/vehicle-models", vehicleModelsRouter);
 apiRoutes.use("/items", itemsRouter);
 apiRoutes.use("/labour-services", labourServicesRouter);
 apiRoutes.use("/stock", stockRouter);
+apiRoutes.use("/order-list", orderListRouter);
 
 // Phase 3: POS billing and invoices
 apiRoutes.use("/shifts", shiftsRouter);

@@ -42,6 +42,9 @@ export interface LockedBalance {
   name: string;
   onHand: number;
   reserved: number;
+  // Thousandths, like onHand: the order list uses them.
+  minLevel: number;
+  reorderQty: number;
 }
 
 export interface LedgerInsert {

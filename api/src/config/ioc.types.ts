@@ -73,6 +73,11 @@ export const TYPES = {
   LabourServiceService: Symbol.for("LabourServiceService"),
   LabourServiceController: Symbol.for("LabourServiceController"),
 
+  // Order list
+  OrderListRepository: Symbol.for("OrderListRepository"),
+  OrderListService: Symbol.for("OrderListService"),
+  OrderListController: Symbol.for("OrderListController"),
+
   // Stock
   StockRepository: Symbol.for("StockRepository"),
   StockDocumentRepository: Symbol.for("StockDocumentRepository"),

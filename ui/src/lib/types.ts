@@ -7,6 +7,7 @@ import type {
   InvoiceKind,
   InvoiceStatus,
   ItemUnit,
+  OrderListSource,
   PaymentMethod,
   Permission,
   StockAdjustmentReason,
@@ -233,6 +234,26 @@ export interface ItemSearchResult {
   taxInclusive: boolean;
   exact: boolean;
   stock: Pick<ItemStock, "onHand" | "reserved" | "available" | "status"> | null;
+}
+
+// GET /order-list: items the branch needs to order. Quantities are 3-decimal strings.
+export interface OrderListItem {
+  id: string;
+  itemId: string;
+  sku: string;
+  name: string;
+  oemPartNo: string | null;
+  brandName: string | null;
+  unit: ItemUnit;
+  available: string;
+  minLevel: string;
+  quantity: string;
+  // AUTO = added when the item ran out; MANUAL = added by a person.
+  source: OrderListSource;
+  note: string | null;
+  addedBy: UserRef | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StockRow extends ItemStock {

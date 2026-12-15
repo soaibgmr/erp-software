@@ -158,9 +158,14 @@ function Dashboard() {
                   : undefined
               }
               actions={
-                <Link to="/inventory?status=LOW" className="text-helper font-medium text-navy-600 hover:underline">
-                  View all
-                </Link>
+                <div className="flex gap-4">
+                  <Link to="/inventory/order-list" className="text-helper font-medium text-navy-600 hover:underline">
+                    Order list
+                  </Link>
+                  <Link to="/inventory?status=LOW" className="text-helper font-medium text-navy-600 hover:underline">
+                    View all
+                  </Link>
+                </div>
               }
             />
             <LowStockList query={lowStock} showBranch={scope === "all"} />

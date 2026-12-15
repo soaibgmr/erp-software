@@ -3,6 +3,7 @@ import { FileText, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader, KpiCard } from "@/components/ui/Card";
+import { CreatableCombobox } from "@/components/ui/Combobox";
 import { Chip, PageHeader, SegmentedControl } from "@/components/ui/Controls";
 import { Field, FormGrid, Input, Select } from "@/components/ui/Field";
 import { Menu } from "@/components/ui/Menu";
@@ -32,6 +33,11 @@ export function ComponentGallery() {
   const [range, setRange] = useState("today");
   const [chips, setChips] = useState(new Set(["Periodic service", "Brakes", "AC"]));
   const [confirm, setConfirm] = useState(false);
+  const [brands, setBrands] = useState([
+    { id: "bosch", name: "Bosch" },
+    { id: "minda", name: "Minda" },
+  ]);
+  const [brand, setBrand] = useState("");
 
   return (
     <>
@@ -130,6 +136,23 @@ export function ComponentGallery() {
                     <option>Retail</option>
                     <option>Fleet</option>
                   </Select>
+                )}
+              </Field>
+              <Field label="Brand" helper="Type a new name to see Create.">
+                {(p) => (
+                  <CreatableCombobox
+                    {...p}
+                    options={brands}
+                    value={brand}
+                    onChange={setBrand}
+                    noneLabel="No brand"
+                    createLabel="Create brand"
+                    onCreate={async (name) => {
+                      const id = name.toLowerCase();
+                      setBrands((b) => [...b, { id, name }]);
+                      return id;
+                    }}
+                  />
                 )}
               </Field>
               <Field label="Odometer">{(p) => <Input {...p} defaultValue="48,215" align="right" suffix="km" />}</Field>
