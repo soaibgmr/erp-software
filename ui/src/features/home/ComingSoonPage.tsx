@@ -33,7 +33,7 @@ export function NotFoundPage() {
         icon={Compass}
         title="This page doesn't exist"
         description="The link may be old, or the page moved."
-        action={<Button onClick={() => navigate("/")}>Go to dashboard</Button>}
+        action={<Button onClick={() => navigate("/dashboard")}>Go to dashboard</Button>}
       />
     </Card>
   );

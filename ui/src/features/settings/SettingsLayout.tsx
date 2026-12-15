@@ -20,7 +20,7 @@ export function SettingsLayout() {
   const tabs = SETTINGS_TABS.filter((t) => can(t.permission));
 
   if (pathname.replace(/\/$/, "") === "/settings") {
-    return tabs[0] ? <Navigate to={tabs[0].to} replace /> : <Navigate to="/" replace />;
+    return tabs[0] ? <Navigate to={tabs[0].to} replace /> : <Navigate to="/dashboard" replace />;
   }
 
   return (

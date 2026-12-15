@@ -136,7 +136,7 @@ export const HELP: HelpSection[] = [
               "Selling wire or anything else stocked in metres or feet? Click **m** or **ft** on the line to choose how the customer is buying. The price changes to match, and stock still goes down in the item's own unit.",
               "**Vehicle no.** (optional, under the customer): type the full number (KL 07 AB 1234) or just the last digits (1234). It prints on the bill, shows in the Sales register, and you can search **Invoices** by it. Forgot it? Open the invoice and click **Add** next to **Vehicle no.**",
               "Choose how they pay: **Cash** (`Alt+1`), **UPI** (`Alt+2`), **Card** (`Alt+3`) or **Pay later** (`Alt+4`).",
-              "Press `F12` (or click **Charge**). Check the amounts in the payment box and press `Enter` to charge.",
+              "Press `F12` (or click **Charge**). The payment box shows the **Bill total**, what was **Received**, and either the **Change to return** or the **Balance (pay later)**. Press `Enter` (or click **Complete and print**) to save the bill and print it.",
             ],
           },
           {
@@ -170,7 +170,7 @@ export const HELP: HelpSection[] = [
           {
             type: "list",
             items: [
-              "For cash, type the **Cash received**. The box shows the **Change to return**.",
+              "For cash, type the **Cash received**. If it is more than the bill, the box shows the **Change to return**; if it is less, the rest is added to the customer's dues as **Balance (pay later)**.",
               "For UPI or card, add the **Reference** (UPI ref. no., or the last 4 digits or approval code).",
               "Customer paying part cash and part UPI? Click **Split payment** to add another line.",
               "Anything not paid now is kept as the customer's **Dues (pay later)**. With **Pay later** selected, the whole bill becomes dues.",
@@ -211,8 +211,7 @@ export const HELP: HelpSection[] = [
           {
             type: "list",
             items: [
-              "After charging, **Bill saved** appears. Press `Enter` (or `P`) to print in your default size, or click **A4**, **A5**, **80 mm** or **58 mm**.",
-              "Press `N` or `Esc` for the next bill.",
+              "**Complete and print** saves the bill and prints it straight away in your default size (Settings → Billing & tax). The cart is then ready for the next bill.",
               "To reprint the last bill, press `Ctrl+P` or click **Reprint** below the cart.",
               "Older bills: open the invoice and use **Print**.",
             ],
@@ -709,7 +708,7 @@ export const HELP: HelpSection[] = [
               "**Bill paper size**: A4, A5, 80 mm or 58 mm, used everywhere bills print.",
               "**Terms**, **Footer** and **Signature label** printed on bills.",
               "**Max discount without approval** (default 5%) and the **Default payment mode** at the POS.",
-              "**Print right after charging**, and **Allow negative stock**.",
+              "**Allow negative stock**.",
               "**Adjustment approval limit** for stock corrections.",
             ],
           },

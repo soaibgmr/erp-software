@@ -4,12 +4,21 @@ import {
   ArrowRight,
   Building2,
   CalendarCheck,
+  Car,
   Check,
+  ClipboardList,
   FileJson,
   FileSpreadsheet,
+  FileText,
+  HandCoins,
+  Mail,
   Menu,
+  MessageCircleQuestion,
+  Monitor,
   Printer,
   Receipt,
+  RotateCcw,
+  Ruler,
   ScanBarcode,
   Search,
   ShieldCheck,
@@ -22,6 +31,7 @@ import { buttonClasses } from "@/components/ui/button-classes";
 import { Kbd } from "@/components/ui/Kbd";
 import { APP_NAME, CONTACT_EMAIL } from "@/lib/brand";
 import { cn } from "@/lib/utils";
+import { useAppHome } from "./app-home";
 import { DemoRequestSection } from "./DemoRequestSection";
 
 // Public page shown at "/" to visitors who aren't signed in.
@@ -67,6 +77,7 @@ export function LandingPage() {
 // ---------------------------------------------------------------- Header
 
 function Header() {
+  const appHome = useAppHome();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
 
@@ -101,15 +112,23 @@ function Header() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2">
-          <Link
-            to="/login"
-            className="hidden rounded-input px-3 py-2 text-body font-semibold text-white/90 hover:bg-white/10 sm:inline-flex"
-          >
-            Log in
-          </Link>
-          <Link to="/register" className={buttonClasses("accent", "sm", "hidden sm:inline-flex")}>
-            Start free
-          </Link>
+          {appHome ? (
+            <Link to={appHome} className={buttonClasses("accent", "sm", "hidden sm:inline-flex")}>
+              Open app
+            </Link>
+          ) : (
+            <>
+              <Link
+                to="/login"
+                className="hidden rounded-input px-3 py-2 text-body font-semibold text-white/90 hover:bg-white/10 sm:inline-flex"
+              >
+                Log in
+              </Link>
+              <Link to="/register" className={buttonClasses("accent", "sm", "hidden sm:inline-flex")}>
+                Start free
+              </Link>
+            </>
+          )}
           <button
             type="button"
             className="flex size-10 items-center justify-center rounded-input hover:bg-white/10 md:hidden"
@@ -133,14 +152,20 @@ function Header() {
               {l.label}
             </a>
           ))}
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <Link to="/login" className={buttonClasses("outline", "md", "border-white/25 bg-transparent text-white")}>
-              Log in
+          {appHome ? (
+            <Link to={appHome} className={buttonClasses("accent", "md", "mt-3 w-full")}>
+              Open app
             </Link>
-            <Link to="/register" className={buttonClasses("accent", "md")}>
-              Start free
-            </Link>
-          </div>
+          ) : (
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Link to="/login" className={buttonClasses("outline", "md", "border-white/25 bg-transparent text-white")}>
+                Log in
+              </Link>
+              <Link to="/register" className={buttonClasses("accent", "md")}>
+                Start free
+              </Link>
+            </div>
+          )}
         </nav>
       )}
     </header>
@@ -546,7 +571,7 @@ function Features() {
           <Tile
             icon={Wallet}
             title="Know who owes what"
-            text="Sell on Pay later with a limit and days to pay for each customer."
+            text="Take part of the bill now and keep the rest as Pay later, with a limit and days to pay for each customer."
             className="lg:col-span-2"
           >
             <div className="rounded-input border border-border p-3">
@@ -644,7 +669,7 @@ function Features() {
           <Tile
             icon={Printer}
             title="Print the way you like"
-            text="Tax invoices on A4 or A5, receipts on 80 mm or 58 mm, and barcode labels for your shelves."
+            text="Complete and print saves the bill and prints it in one key. Tax invoices on A4 or A5, receipts on 80 mm or 58 mm, and barcode labels for your shelves."
             className="lg:col-span-3"
           >
             <div className="flex items-end justify-center gap-3">
@@ -664,6 +689,57 @@ function Features() {
                   <span className="text-overline font-semibold text-slate">{label}</span>
                 </div>
               ))}
+            </div>
+          </Tile>
+
+          <Tile
+            icon={Car}
+            title="Vehicle number on the bill"
+            text="Add the full number or just the last digits. It prints on the bill, and you can find old bills by it."
+            className="lg:col-span-2"
+          >
+            <div className="rounded-input border border-border p-3">
+              <p className="text-overline font-semibold text-slate">Vehicle no.</p>
+              <p className="mt-1 font-mono text-card font-bold tracking-wide">KL 07 CB 4412</p>
+              <div className="mt-2.5 flex items-center gap-2 rounded-input border border-border bg-canvas px-2.5 py-1.5 text-helper text-slate">
+                <Search className="size-3.5" />
+                4412
+                <span className="ml-auto font-semibold text-ink">2 bills</span>
+              </div>
+            </div>
+          </Tile>
+
+          <Tile
+            icon={ClipboardList}
+            title="Never forget what to reorder"
+            text="Items that run out go on your Order list by themselves. Add others by hand, then print it or download Excel."
+            className="lg:col-span-2"
+          >
+            <ul className="divide-y divide-border rounded-input border border-border text-helper">
+              {[
+                ["Clutch cable", "Order 10"],
+                ["Spark plug", "Order 24"],
+                ["Engine oil 1 L", "Order 12"],
+              ].map(([n, q]) => (
+                <li key={n} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <span className="truncate">{n}</span>
+                  <span className="shrink-0 font-semibold text-navy-700">{q}</span>
+                </li>
+              ))}
+            </ul>
+          </Tile>
+
+          <Tile
+            icon={Ruler}
+            title="Sell wire by the foot"
+            text="Keep wire and other lengths in metres and bill them in feet, or the other way round. Stock stays right."
+            className="lg:col-span-2"
+          >
+            <div className="flex items-center justify-between rounded-input border border-border p-3 text-helper">
+              <span>Battery cable</span>
+              <span className="tabular font-semibold">15 ft</span>
+              <ArrowRight className="size-3.5 text-slate" />
+              <span className="tabular text-slate">4.572 m off stock</span>
             </div>
           </Tile>
         </div>
@@ -715,62 +791,93 @@ function Steps() {
 
 const FAQS = [
   {
+    icon: Monitor,
     q: "Do I need to install anything?",
     a: "No. It runs in the browser on any computer, tablet or phone. You need an internet connection while you bill.",
   },
   {
-    q: "Is my data private?",
-    a: "Yes. Each business's data is kept completely separate, and your staff only see the branches you give them.",
+    icon: FileText,
+    q: "Does it make proper GST bills?",
+    a: "Yes. Tax invoices with HSN codes and CGST, SGST or IGST worked out for you, and GSTR-1 and GSTR-3B ready to file.",
   },
   {
-    q: "Can I use it in more than one branch?",
-    a: "Yes. Every branch has its own stock, bills and bill numbers, and you can see them together in reports.",
+    icon: HandCoins,
+    q: "Can a customer pay only part of the bill?",
+    a: "Yes. Type the cash received and the rest is kept as the customer's Pay later dues. Going over their limit needs a manager's OK.",
   },
   {
-    q: "Which printers work?",
-    a: "Any printer your computer can print to: a normal A4/A5 printer or an 80 mm / 58 mm thermal receipt printer.",
-  },
-  {
+    icon: Wallet,
     q: "Can I bring my old customer dues?",
     a: "Yes. Enter each customer's old dues once. They show with their new bills until they're paid.",
   },
   {
+    icon: RotateCcw,
     q: "What if a customer returns a part?",
     a: "Make a credit note from the bill. The part goes back to stock and the customer's balance or refund is worked out.",
+  },
+  {
+    icon: Printer,
+    q: "Which printers work?",
+    a: "Any printer your computer can print to: a normal A4/A5 printer or an 80 mm / 58 mm thermal receipt printer.",
+  },
+  {
+    icon: Building2,
+    q: "Can I use it in more than one branch?",
+    a: "Yes. Every branch has its own stock, bills and bill numbers, and you can see them together in reports.",
+  },
+  {
+    icon: ShieldCheck,
+    q: "Is my data private?",
+    a: "Yes. Each business's data is kept completely separate, and your staff only see the branches you give them.",
   },
 ];
 
 function Faq() {
   return (
     <section id="faq" className="scroll-mt-16 bg-surface py-20 sm:py-24">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] lg:gap-16">
-        <div>
-          <SectionHeading
-            align="left"
-            eyebrow="Questions"
-            title="Good to know"
-            text="Can't find your answer? Book a quick demo and ask us anything."
-          />
-          <a href="#demo" className={buttonClasses("outline", "md", "mt-6")}>
-            <CalendarCheck className="size-4" aria-hidden /> Book a quick demo
-          </a>
+      <div className="mx-auto grid max-w-6xl items-start gap-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-10">
+        <div className="relative overflow-hidden rounded-[20px] bg-navy-900 p-7 text-white sm:p-8 lg:sticky lg:top-24">
+          <DotGrid id="faq-dots" className="opacity-[0.06]" />
+          <div className="pointer-events-none absolute -right-16 -bottom-20 size-56 rounded-full bg-yellow-500/20 blur-3xl" />
+          <div className="relative">
+            <span className="flex size-11 items-center justify-center rounded-input bg-white/10 text-yellow-400">
+              <MessageCircleQuestion className="size-5" aria-hidden />
+            </span>
+            <p className="eyebrow mt-6 text-yellow-400">Questions</p>
+            <h2 className="mt-2 text-[1.875rem] leading-[2.375rem] font-bold tracking-[-0.02em]">Good to know</h2>
+            <p className="mt-3 text-body text-white/70">
+              The things shop owners ask us most. Still have a question? Book a quick demo and ask us anything.
+            </p>
+            <a href="#demo" className={buttonClasses("accent", "md", "mt-6 w-full")}>
+              <CalendarCheck className="size-4" aria-hidden /> Book a quick demo
+            </a>
+            {CONTACT_EMAIL && (
+              <a
+                href={`mailto:${CONTACT_EMAIL}`}
+                className="mt-4 flex items-center justify-center gap-2 text-helper text-white/70 hover:text-white"
+              >
+                <Mail className="size-4" aria-hidden /> {CONTACT_EMAIL}
+              </a>
+            )}
+          </div>
         </div>
-        <div className="divide-y divide-border rounded-card border border-border bg-surface">
-          {FAQS.map((f) => (
-            <details key={f.q} className="group px-5 py-1 [&_summary::-webkit-details-marker]:hidden">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 font-semibold">
-                {f.q}
-                <span
-                  className="flex size-7 shrink-0 items-center justify-center rounded-full bg-navy-50 text-card text-navy-700 transition-transform group-open:rotate-45"
-                  aria-hidden
-                >
-                  +
+
+        <dl className="grid gap-4 sm:grid-cols-2">
+          {FAQS.map(({ icon: Icon, q, a }) => (
+            <div
+              key={q}
+              className="rounded-card border border-border bg-canvas p-5 transition-shadow hover:shadow-menu"
+            >
+              <dt className="flex items-start gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-input bg-navy-900 text-yellow-400">
+                  <Icon className="size-4" aria-hidden />
                 </span>
-              </summary>
-              <p className="pb-4 text-body text-slate">{f.a}</p>
-            </details>
+                <span className="pt-1.5 text-card font-semibold">{q}</span>
+              </dt>
+              <dd className="mt-3 text-body text-slate">{a}</dd>
+            </div>
           ))}
-        </div>
+        </dl>
       </div>
     </section>
   );
@@ -817,6 +924,7 @@ function ClosingCta() {
 }
 
 function Footer() {
+  const appHome = useAppHome();
   return (
     <footer className="border-t border-border bg-surface">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6 md:flex-row md:items-start md:justify-between">
@@ -837,7 +945,7 @@ function Footer() {
           </FooterCol>
           <FooterCol title="Get started">
             <Link to="/register">Sign up</Link>
-            <Link to="/login">Log in</Link>
+            {appHome ? <Link to={appHome}>Open app</Link> : <Link to="/login">Log in</Link>}
             <a href="#demo">Book a demo</a>
           </FooterCol>
           {CONTACT_EMAIL && (

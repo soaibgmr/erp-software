@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Permission } from "@erp-software/shared";
 import {
@@ -67,20 +76,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Another tab signed out, or someone else signed in there: this tab must not keep showing (or
   // sending requests with) the previous session's data.
+  const onStorage = useEffectEvent((e: StorageEvent) => {
+    if (e.key !== TOKEN_STORAGE_KEY && e.key !== null) return;
+    if (!session.token) {
+      signOutLocally();
+    } else if (tokenSubject(e.oldValue) !== tokenSubject(e.newValue)) {
+      setBranchId(session.branchId);
+      setHasToken(true);
+      void queryClient.resetQueries();
+    }
+  });
   useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== TOKEN_STORAGE_KEY && e.key !== null) return;
-      if (!session.token) {
-        signOutLocally();
-      } else if (tokenSubject(e.oldValue) !== tokenSubject(e.newValue)) {
-        setBranchId(session.branchId);
-        setHasToken(true);
-        void queryClient.resetQueries();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [signOutLocally, queryClient]);
+    const listener = (e: StorageEvent) => onStorage(e);
+    window.addEventListener("storage", listener);
+    return () => window.removeEventListener("storage", listener);
+  }, []);
 
   // The shop was suspended (or not approved) while someone was signed in: end the session and say why.
   // Deferred so the cache isn't cleared while the failing query is still settling.

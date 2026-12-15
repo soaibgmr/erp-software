@@ -6,6 +6,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { loginSchema } from "@erp-software/shared";
 import type { z } from "zod";
 import { useAuth } from "@/app/auth";
+import { useAppHome } from "@/features/home/app-home";
 import { Button } from "@/components/ui/Button";
 import { Field, Input, PasswordInput } from "@/components/ui/Field";
 import { ErrorBanner } from "@/components/ui/States";
@@ -17,6 +18,7 @@ type LoginForm = z.input<typeof loginSchema>;
 
 export function LoginPage() {
   const { status, login, notice } = useAuth();
+  const appHome = useAppHome();
   const location = useLocation();
   const navigate = useNavigate();
   const [formError, setFormError] = useState<{ title: string; message?: string } | null>(null);
@@ -27,9 +29,11 @@ export function LoginPage() {
   } = useForm<LoginForm>({ resolver: zodResolver(loginSchema), defaultValues: { identifier: "", password: "" } });
 
   if (status === "signed-in") {
-    const from = (location.state as { from?: string } | null)?.from ?? "/";
+    const from = (location.state as { from?: string } | null)?.from ?? "/dashboard";
     return <Navigate to={from} replace />;
   }
+  // The platform admin is already signed in: straight to the console.
+  if (appHome === "/admin") return <Navigate to="/admin" replace />;
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);

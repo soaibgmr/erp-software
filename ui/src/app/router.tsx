@@ -62,8 +62,7 @@ import type { Permission } from "@erp-software/shared";
 function RequireAuth() {
   const { status, error, logout } = useAuth();
   const location = useLocation();
-  // Visitors who aren't signed in see the public landing page at "/"; any other page asks them to log in.
-  if (status === "signed-out" && location.pathname === "/") return <LandingPage />;
+  // The landing page at "/" is public; every app page asks a signed-out visitor to log in.
   if (status === "signed-out")
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   // Only while the account hasn't loaded: a failed background refetch keeps the app usable.
@@ -94,7 +93,7 @@ function RequireAuth() {
 
 function Guard({ permissions, children }: { permissions: Permission[]; children: React.ReactNode }) {
   const { can } = useAuth();
-  return can(...permissions) ? <>{children}</> : <Navigate to="/" replace />;
+  return can(...permissions) ? <>{children}</> : <Navigate to="/dashboard" replace />;
 }
 
 const inventoryView: Permission[] = ["inventory.view", "inventory.manage"];
@@ -132,7 +131,9 @@ export const router = createBrowserRouter([
   {
     errorElement: <RouteError />,
     children: [
-      // Public pages: log in, shop sign-up, password reset and the links from emails.
+      // Public pages: the landing page (for everyone, signed in or not), log in, shop sign-up,
+      // password reset and the links from emails. The app itself starts at /dashboard.
+      { path: "/", element: <LandingPage /> },
       { path: "/login", element: <LoginPage /> },
       { path: "/register", element: <RegisterPage /> },
       { path: "/forgot-password", element: <ForgotPasswordPage /> },
@@ -202,7 +203,7 @@ export const router = createBrowserRouter([
           {
             element: <AppShell />,
             children: [
-              { index: true, element: <DashboardPage /> },
+              { path: "dashboard", element: <DashboardPage /> },
               {
                 path: "customers",
                 children: [

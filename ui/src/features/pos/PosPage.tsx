@@ -4,6 +4,7 @@ import { ChevronLeft, Clock, Keyboard, PauseCircle, Power, Printer, Smartphone }
 import {
   cleanVehicleNumber,
   convertQuantity,
+  formatINR,
   placeOfSupplyFor,
   priceCart,
   supplyTypeFor,
@@ -25,7 +26,7 @@ import { useDebounced } from "@/lib/hooks";
 import type { HeldCart, ItemSearchResult, Quote, ShiftReport } from "@/lib/types";
 import { invoicePrintPath, paramFor, printInBackground } from "@/lib/print";
 import { errorMessage } from "@/lib/utils";
-import { BillSavedDialog, type SavedBill } from "./BillSavedDialog";
+import type { SavedBill } from "./payment-summary";
 import { cartReducer, lineKey, loadCart, qtyOf, saveCart, toCartBody, type CartLine } from "./cart";
 import { CustomerStep } from "./CustomerStep";
 import { CartPanel } from "./CartPanel";
@@ -126,7 +127,7 @@ export function PosPage() {
             shift={shift.data}
             open={closing}
             onClose={() => setClosing(false)}
-            onExit={() => navigate("/")}
+            onExit={() => navigate("/dashboard")}
           />
         </>
       )}
@@ -162,7 +163,10 @@ function PosHeader({
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-4 bg-navy-900 px-4 text-white">
-      <Link to="/" className="inline-flex items-center gap-1 text-body font-medium text-white/80 hover:text-white">
+      <Link
+        to="/dashboard"
+        className="inline-flex items-center gap-1 text-body font-medium text-white/80 hover:text-white"
+      >
         <ChevronLeft className="size-4" /> Exit POS
       </Link>
       <Logo className="size-8" />
@@ -243,8 +247,7 @@ function PosScreen({
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [resumeAsk, setResumeAsk] = useState<HeldCart | null>(null);
   const [resumingId, setResumingId] = useState<string | null>(null);
-  // The bill just charged (dialog open) and the last one, for "Reprint last bill".
-  const [savedBill, setSavedBill] = useState<SavedBill | null>(null);
+  // The last bill charged, for "Reprint last bill".
   const [lastBill, setLastBill] = useState<SavedBill | null>(null);
   const printFormat: PrintFormat = settings?.print.defaultFormat ?? "A4";
   const printBill = (bill: SavedBill, format: PrintFormat = printFormat) =>
@@ -435,9 +438,16 @@ function PosScreen({
         .filter((p) => p.mode === "CASH" && p.tendered != null)
         .reduce((s, p) => s + Math.max(Math.round(((p.tendered ?? 0) - p.amount) * 100), 0), 0);
       const bill: SavedBill = { invoice, changePaise };
-      setSavedBill(bill);
       setLastBill(bill);
-      if (settings?.pos.autoPrintAfterCharge) printBill(bill);
+      // The payment box's button is "Complete and print": the bill prints and the cart is ready for the next one.
+      printBill(bill);
+      toast({
+        message:
+          changePaise > 0
+            ? `${invoice.number} saved and printing. Return ${formatINR(changePaise / 100, { exact: true })} change.`
+            : `${invoice.number} saved and printing.`,
+      });
+      focusSearch();
     } catch (err) {
       if (err instanceof ApiError && err.code === "APPROVAL_REQUIRED") {
         const approvals = (err.details as { approvals?: string[] } | undefined)?.approvals ?? [];
@@ -611,26 +621,14 @@ function PosScreen({
 
   const dialogs = (
     <>
-      <BillSavedDialog
-        bill={savedBill}
-        format={printFormat}
-        onPrint={(format) => {
-          // Print and move straight on to the next bill; "Reprint" under the cart prints it again.
-          if (savedBill) printBill(savedBill, format);
-          setSavedBill(null);
-          focusSearch();
-        }}
-        onNext={() => {
-          setSavedBill(null);
-          focusSearch();
-        }}
-      />
       <PaymentDialog
         open={paying}
         totalPaise={totals.totalPaise}
         mode={mode}
         customer={cart.customer}
         vehicleNumber={cleanVehicleNumber(cart.vehicleNumber)}
+        itemCount={cart.lines.length}
+        unitCount={cart.lines.reduce((s, l) => s + qtyOf(l), 0)}
         busy={charge.isPending}
         onClose={() => {
           setPaying(false);
