@@ -14,6 +14,7 @@ import type { IShiftService } from "../shifts/interfaces/ishift.service";
 import type { IStockService } from "../stock/interfaces/istock.service";
 import type { IInvoiceRepository } from "./interfaces/iinvoice.repository";
 import type { IInvoiceService } from "./interfaces/iinvoice.service";
+import { stockQuantityOf } from "./invoice.rules";
 import type { InvoiceDetailDto, InvoicePrintDto, InvoiceSummaryDto, ListInvoicesQuery } from "./invoice.types";
 
 @injectable()
@@ -134,7 +135,7 @@ export class InvoiceService implements IInvoiceService {
             branchId: inv.branchId,
             itemId: l.itemId!,
             type: "SALE_CANCEL" as const,
-            quantity: Number(l.quantity) - Number(l.returnedQty),
+            quantity: stockQuantityOf(Number(l.quantity) - Number(l.returnedQty), l.unit, l.stockUnit),
             refType: "Invoice",
             refId: id,
             refNo: inv.number,

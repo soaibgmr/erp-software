@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { loginIdentifierSchema, optionalText, requiredText } from "./common.js";
-import { moneySchema, positiveQuantitySchema } from "./inventory.js";
+import { ITEM_UNITS, moneySchema, positiveQuantitySchema } from "./inventory.js";
 
 // ---------- Payments ----------
 
@@ -65,6 +65,8 @@ export const cartLineSchema = z.discriminatedUnion("kind", [
     kind: z.literal("ITEM"),
     itemId: z.uuid(),
     quantity: positiveQuantitySchema,
+    // The unit the customer buys in (wire in feet while the item is stocked in metres). Omitted = the item's unit.
+    unit: z.enum(ITEM_UNITS).optional(),
     discount: lineDiscount,
   }),
   z.strictObject({

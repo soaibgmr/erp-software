@@ -1,4 +1,4 @@
-import type { BillDiscount } from "@erp-software/shared";
+import { convertQuantity, rateInUnit, sellUnitsFor, type BillDiscount, type ItemUnit } from "@erp-software/shared";
 import type { CartBody } from "@/features/invoices/api";
 import type { CustomerCredit } from "@/lib/types";
 
@@ -9,14 +9,29 @@ export interface CartLine {
   id: string; // item or labour service id
   name: string;
   sku: string | null;
-  unit: string;
-  rate: number; // sale price (incl. GST when taxInclusive)
+  unit: string; // the unit sold in: wire stocked in metres can be sold in feet
+  rate: number; // sale price per `unit` (incl. GST when taxInclusive)
   gstRate: number;
   taxInclusive: boolean;
   // Kept as typed text so "1." or "" can be edited; parsed with qtyOf().
   quantity: string;
   discount: number; // ₹ on the line
-  available: number | null; // null for labour
+  available: number | null; // in `unit`; null for labour
+  // The item's own unit, price and stock, so switching units never drifts by rounding.
+  baseUnit: string;
+  baseRate: number;
+  baseAvailable: number | null;
+}
+
+// The line sold in another unit (metres ↔ feet); price and stock follow, the typed quantity stays.
+export function inUnit<L extends Omit<CartLine, "quantity" | "discount">>(l: L, unit: string): L {
+  if (!sellUnitsFor(l.baseUnit).includes(unit as never)) return l;
+  return {
+    ...l,
+    unit,
+    rate: rateInUnit(l.baseRate, l.baseUnit, unit),
+    available: l.baseAvailable === null ? null : convertQuantity(l.baseAvailable, l.baseUnit, unit),
+  };
 }
 
 export interface CartState {
@@ -33,6 +48,7 @@ export type CartAction =
   | { type: "setQty"; key: string; quantity: string }
   | { type: "step"; key: string; delta: number }
   | { type: "setDiscount"; key: string; discount: number }
+  | { type: "setUnit"; key: string; unit: string }
   | { type: "remove"; key: string }
   | { type: "setCustomer"; customer: CustomerCredit | null }
   | { type: "setBillDiscount"; billDiscount: BillDiscount | null }
@@ -77,7 +93,7 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
       const qty = action.quantity ?? 1;
       const existing = state.lines.find((l) => lineKey(l) === key);
       const lines = existing
-        ? map(key, (l) => ({ ...l, ...action.line, quantity: fmtQty(qtyOf(l) + qty) }))
+        ? map(key, (l) => ({ ...inUnit({ ...l, ...action.line }, l.unit), quantity: fmtQty(qtyOf(l) + qty) }))
         : [...state.lines, { ...action.line, quantity: fmtQty(qty), discount: 0 }];
       return changed({ ...state, lines });
     }
@@ -91,6 +107,8 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
     }
     case "setDiscount":
       return changed({ ...state, lines: map(action.key, (l) => ({ ...l, discount: Math.max(action.discount, 0) })) });
+    case "setUnit":
+      return changed({ ...state, lines: map(action.key, (l) => inUnit(l, action.unit)) });
     case "remove":
       return changed({ ...state, lines: state.lines.filter((l) => lineKey(l) !== action.key) });
     case "setCustomer":
@@ -117,7 +135,13 @@ export function toCartBody(state: CartState): CartBody {
       .filter((l) => qtyOf(l) > 0)
       .map((l) =>
         l.kind === "ITEM"
-          ? { kind: "ITEM" as const, itemId: l.id, quantity: qtyOf(l), discount: l.discount }
+          ? {
+              kind: "ITEM" as const,
+              itemId: l.id,
+              quantity: qtyOf(l),
+              ...(l.unit !== l.baseUnit && { unit: l.unit as ItemUnit }),
+              discount: l.discount,
+            }
           : { kind: "LABOUR" as const, labourServiceId: l.id, quantity: qtyOf(l), discount: l.discount },
       ),
     billDiscount: state.billDiscount && state.billDiscount.value > 0 ? state.billDiscount : null,
@@ -134,7 +158,14 @@ export function loadCart(branchId: string): CartState {
     if (!raw) return emptyCart();
     const parsed = JSON.parse(raw) as Partial<CartState>;
     if (!Array.isArray(parsed.lines)) return emptyCart();
-    return { ...emptyCart(), ...parsed, lines: parsed.lines };
+    // Carts saved before lines knew their base unit.
+    const lines = parsed.lines.map((l: CartLine) => ({
+      ...l,
+      baseUnit: l.baseUnit ?? l.unit,
+      baseRate: l.baseRate ?? l.rate,
+      baseAvailable: l.baseAvailable === undefined ? l.available : l.baseAvailable,
+    }));
+    return { ...emptyCart(), ...parsed, lines };
   } catch {
     return emptyCart();
   }

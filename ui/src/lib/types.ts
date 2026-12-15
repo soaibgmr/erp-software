@@ -388,6 +388,8 @@ export interface QuoteLine {
   total: string;
   available: string | null;
   stockStatus: StockStatusType | null;
+  itemUnit: string | null; // the item's own unit and price (null for labour)
+  itemRate: string | null;
 }
 
 export interface Quote {

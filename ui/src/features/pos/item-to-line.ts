@@ -21,4 +21,7 @@ export const itemToLine = (i: {
   gstRate: i.gstRate,
   taxInclusive: i.taxInclusive,
   available: i.stock ? Number(i.stock.available) : 0,
+  baseUnit: i.unit,
+  baseRate: Number(i.salePrice),
+  baseAvailable: i.stock ? Number(i.stock.available) : 0,
 });

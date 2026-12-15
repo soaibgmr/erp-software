@@ -110,6 +110,7 @@ enum ItemUnit {
   KG
   GM
   MTR
+  FT
   ROLL
   BOX
 

@@ -24,6 +24,9 @@ const labourToLine = (l: LabourService): NewLine => ({
   gstRate: l.gstRate,
   taxInclusive: false,
   available: null,
+  baseUnit: "SVC",
+  baseRate: Number(l.rate),
+  baseAvailable: null,
 });
 
 const LABOUR = "LABOUR";

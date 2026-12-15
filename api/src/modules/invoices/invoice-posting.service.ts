@@ -177,6 +177,7 @@ export class InvoicePostingService implements IInvoicePostingService {
             igst: rupees(l.igstPaise),
             total: rupees(l.totalPaise),
             unitCost: l.unitCost == null ? null : l.unitCost.toFixed(2),
+            stockUnit: l.stockUnit === l.unit ? null : l.stockUnit,
           })),
         });
 
@@ -189,8 +190,8 @@ export class InvoicePostingService implements IInvoicePostingService {
               branchId,
               itemId: l.itemId!,
               type: "SALE" as const,
-              quantity: -l.quantity,
-              unitCost: l.unitCost,
+              quantity: -l.stockQuantity,
+              unitCost: l.stockUnitCost,
               refType: "Invoice",
               refId: id,
               refNo: number,

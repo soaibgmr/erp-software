@@ -11,7 +11,43 @@ const oil: Omit<CartLine, "quantity" | "discount"> = {
   gstRate: 18,
   taxInclusive: false,
   available: 10,
+  baseUnit: "PCS",
+  baseRate: 520,
+  baseAvailable: 10,
 };
+
+const wire: Omit<CartLine, "quantity" | "discount"> = {
+  ...oil,
+  id: "item-2",
+  name: "Wire 1.5 sq mm",
+  unit: "MTR",
+  rate: 40,
+  available: 100,
+  baseUnit: "MTR",
+  baseRate: 40,
+  baseAvailable: 100,
+};
+
+describe("selling in feet", () => {
+  it("switches a metre item to feet and sends the unit", () => {
+    let s = cartReducer(emptyCart(), { type: "add", line: wire, quantity: 10 });
+    s = cartReducer(s, { type: "setUnit", key: lineKey(wire), unit: "FT" });
+    expect(s.lines[0]).toMatchObject({ unit: "FT", rate: 12.19, available: 328.084, quantity: "10" });
+    expect(toCartBody(s).lines[0]).toEqual({ kind: "ITEM", itemId: "item-2", quantity: 10, unit: "FT", discount: 0 });
+    // Adding the same wire again keeps feet; switching back restores the exact metre price.
+    s = cartReducer(s, { type: "add", line: wire });
+    expect(s.lines[0]).toMatchObject({ unit: "FT", rate: 12.19, quantity: "11" });
+    s = cartReducer(s, { type: "setUnit", key: lineKey(wire), unit: "MTR" });
+    expect(s.lines[0]).toMatchObject({ unit: "MTR", rate: 40 });
+    expect(toCartBody(s).lines[0]).not.toHaveProperty("unit");
+  });
+
+  it("ignores feet for an item sold in pieces", () => {
+    let s = cartReducer(emptyCart(), { type: "add", line: oil });
+    s = cartReducer(s, { type: "setUnit", key: lineKey(oil), unit: "FT" });
+    expect(s.lines[0]).toMatchObject({ unit: "PCS", rate: 520 });
+  });
+});
 
 describe("isScan", () => {
   it("treats a fast burst as a scan and slow typing as search", () => {
@@ -41,7 +77,7 @@ describe("cartReducer", () => {
 
   it("builds the API body from ids, quantities and discounts", () => {
     let s = cartReducer(emptyCart(), { type: "add", line: oil, quantity: 1.5 });
-    s = cartReducer(s, { type: "add", line: { ...oil, kind: "LABOUR", id: "lab-1", available: null } });
+    s = cartReducer(s, { type: "add", line: { ...oil, kind: "LABOUR", id: "lab-1", available: null, baseAvailable: null } });
     s = cartReducer(s, { type: "setQty", key: "ITEM:item-1", quantity: "" });
     s = cartReducer(s, { type: "setBillDiscount", billDiscount: { type: "PERCENT", value: 0 } });
     expect(toCartBody(s)).toEqual({

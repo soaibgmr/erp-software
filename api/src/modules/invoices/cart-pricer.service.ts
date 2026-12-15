@@ -1,5 +1,15 @@
 import { inject, injectable } from "inversify";
-import { milliToDecimal, placeOfSupplyFor, priceCart, supplyTypeFor, toMilli, toPaise } from "@erp-software/shared";
+import {
+  canSellIn,
+  convertQuantity,
+  milliToDecimal,
+  placeOfSupplyFor,
+  priceCart,
+  rateInUnit,
+  supplyTypeFor,
+  toMilli,
+  toPaise,
+} from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
 import { hasPermission, type AuthContext } from "../../common/auth-context";
 import { fieldErrors, notFound } from "../../common/http-error";
@@ -68,24 +78,32 @@ export class CartPricer implements ICartPricer {
         const item = itemById.get(l.itemId);
         if (!item) issues.push({ path: `lines.${i}.itemId`, message: "Item not found" });
         else if (!item.isActive) issues.push({ path: `lines.${i}.itemId`, message: `${item.name} is inactive` });
-        return (
-          item && {
-            kind: "ITEM" as const,
-            itemId: item.id,
-            labourServiceId: null,
-            description: item.name,
-            sku: item.sku,
-            hsnSac: item.hsnCode,
-            unit: item.unit,
-            rate: item.salePrice,
-            gstRate: item.gstRate,
-            taxInclusive: item.taxInclusive,
-            unitCost: item.purchasePrice,
-            available: item.available ?? 0,
-            quantity: l.quantity,
-            discount: l.discount,
-          }
-        );
+        // Wire stocked in metres can be sold in feet (and the other way round): rate, cost and stock
+        // shown in the unit sold; stock moves in the item's unit.
+        const unit = l.unit ?? item?.unit;
+        if (item && unit && !canSellIn(item.unit, unit))
+          issues.push({ path: `lines.${i}.unit`, message: `${item.name} can't be sold in ${unit}` });
+        if (!item || !unit || !canSellIn(item.unit, unit)) return null;
+        return {
+          kind: "ITEM" as const,
+          itemId: item.id,
+          labourServiceId: null,
+          description: item.name,
+          sku: item.sku,
+          hsnSac: item.hsnCode,
+          unit,
+          rate: rateInUnit(item.salePrice, item.unit, unit),
+          gstRate: item.gstRate,
+          taxInclusive: item.taxInclusive,
+          unitCost: item.purchasePrice == null ? null : rateInUnit(item.purchasePrice, item.unit, unit),
+          available: convertQuantity(item.available ?? 0, item.unit, unit),
+          quantity: l.quantity,
+          discount: l.discount,
+          stockUnit: item.unit as string,
+          stockQuantity: convertQuantity(l.quantity, unit, item.unit),
+          stockUnitCost: item.purchasePrice,
+          itemRate: item.salePrice as number | null,
+        };
       }
       const svc = labourById.get(l.labourServiceId);
       if (!svc) issues.push({ path: `lines.${i}.labourServiceId`, message: "Labour service not found" });
@@ -106,6 +124,10 @@ export class CartPricer implements ICartPricer {
           available: null,
           quantity: l.quantity,
           discount: l.discount,
+          stockUnit: "SVC",
+          stockQuantity: l.quantity,
+          stockUnitCost: null,
+          itemRate: null,
         }
       );
     });
@@ -131,6 +153,9 @@ export class CartPricer implements ICartPricer {
         taxInclusive: l.taxInclusive,
         gstRate: l.gstRate,
         unitCost: l.unitCost,
+        stockUnit: l.stockUnit,
+        stockQuantity: l.stockQuantity,
+        stockUnitCost: l.stockUnitCost,
         lineDiscountPaise: p.lineDiscountPaise,
         billDiscountPaise: p.billDiscountPaise,
         taxablePaise: p.taxablePaise,
@@ -147,7 +172,7 @@ export class CartPricer implements ICartPricer {
       supplyType,
       placeOfSupply,
       customer,
-      lines: pricedLines.map((l) => ({
+      lines: pricedLines.map((l, i) => ({
         kind: l.kind,
         itemId: l.itemId,
         labourServiceId: l.labourServiceId,
@@ -165,6 +190,8 @@ export class CartPricer implements ICartPricer {
         total: rupees(l.totalPaise),
         available: l.available == null ? null : milliToDecimal(toMilli(l.available)),
         stockStatus: l.available == null ? null : l.available <= 0 ? "OUT" : "IN_STOCK",
+        itemUnit: l.kind === "ITEM" ? l.stockUnit : null,
+        itemRate: lines[i]!.itemRate == null ? null : lines[i]!.itemRate!.toFixed(2),
       })),
       itemCount: lines.length,
       gross: rupees(priced.grossPaise),

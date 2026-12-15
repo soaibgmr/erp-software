@@ -99,6 +99,7 @@ export function ItemFormPage() {
 
   // Picking a known HSN code applies its GST rate.
   const hsn = watch("hsnCode");
+  const unit = watch("unit");
   useEffect(() => {
     const match = hsnCodes.data?.find((h) => h.code === hsn);
     if (match && dirtyFields.hsnCode) setValue("gstRate", String(match.gstRate), { shouldDirty: true });
@@ -181,7 +182,15 @@ export function ItemFormPage() {
                 <Field label="OEM part number" error={errors.oemPartNo?.message}>
                   {(p) => <Input {...p} className="font-mono" {...register("oemPartNo")} />}
                 </Field>
-                <Field label="Unit" error={errors.unit?.message}>
+                <Field
+                  label="Unit"
+                  error={errors.unit?.message}
+                  helper={
+                    unit === "MTR" || unit === "FT"
+                      ? "Price and stock are per this unit. At the counter it can be sold in metres or feet."
+                      : undefined
+                  }
+                >
                   {(p) => (
                     <Select {...p} {...register("unit")}>
                       {ITEM_UNITS.map((u) => (

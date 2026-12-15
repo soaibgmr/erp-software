@@ -215,6 +215,7 @@ export const UQC_BY_UNIT: Record<string, string> = {
   KG: "KGS",
   GM: "GMS",
   MTR: "MTR",
+  FT: "MTR", // GST has no feet code: feet are reported in metres (see uqcQuantity)
   ROLL: "ROL",
   BOX: "BOX",
 };

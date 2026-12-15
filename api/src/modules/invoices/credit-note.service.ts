@@ -12,7 +12,14 @@ import type { IShiftService } from "../shifts/interfaces/ishift.service";
 import type { IStockService } from "../stock/interfaces/istock.service";
 import type { IInvoiceRepository } from "./interfaces/iinvoice.repository";
 import type { ICreditNoteService, IInvoiceService } from "./interfaces/iinvoice.service";
-import { balanceDue, creditLineAmounts, deriveStatus, roundToRupee } from "./invoice.rules";
+import {
+  balanceDue,
+  creditLineAmounts,
+  deriveStatus,
+  roundToRupee,
+  stockQuantityOf,
+  stockUnitCostOf,
+} from "./invoice.rules";
 import type { CreateCreditNoteDto, CreditNoteDto, ListCreditNotesQuery } from "./invoice.types";
 
 const r2 = (paise: number) => (paise / 100).toFixed(2);
@@ -107,8 +114,8 @@ export class CreditNoteService implements ICreditNoteService {
             branchId,
             itemId: p.line.itemId!,
             type: "SALE_RETURN" as const,
-            quantity: fromMilli(p.qty),
-            unitCost: p.line.unitCost,
+            quantity: stockQuantityOf(fromMilli(p.qty), p.line.unit, p.line.stockUnit),
+            unitCost: stockUnitCostOf(p.line.unitCost, p.line.unit, p.line.stockUnit),
             refType: "CreditNote",
             refId: id,
             refNo: number,
