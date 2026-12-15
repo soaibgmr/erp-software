@@ -17,6 +17,7 @@ export interface SalesInvoiceRow {
   branchCode: string;
   customerName: string | null;
   customerGstin: string | null;
+  vehicleNumber: string | null;
   status: string;
   taxable: string;
   cgst: string;

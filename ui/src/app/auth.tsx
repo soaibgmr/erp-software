@@ -1,7 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Permission } from "@erp-software/shared";
-import { api, session, setBusinessBlockedHandler, setSessionExpiredHandler } from "@/lib/api-client";
+import {
+  api,
+  session,
+  setBusinessBlockedHandler,
+  setSessionExpiredHandler,
+  TOKEN_STORAGE_KEY,
+  tokenSubject,
+} from "@/lib/api-client";
 import type { Me } from "@/lib/types";
 import { meKey } from "./auth-keys";
 
@@ -57,6 +64,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => setSessionExpiredHandler(signOutLocally), [signOutLocally]);
+
+  // Another tab signed out, or someone else signed in there: this tab must not keep showing (or
+  // sending requests with) the previous session's data.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== TOKEN_STORAGE_KEY && e.key !== null) return;
+      if (!session.token) {
+        signOutLocally();
+      } else if (tokenSubject(e.oldValue) !== tokenSubject(e.newValue)) {
+        setBranchId(session.branchId);
+        setHasToken(true);
+        void queryClient.resetQueries();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [signOutLocally, queryClient]);
 
   // The shop was suspended (or not approved) while someone was signed in: end the session and say why.
   // Deferred so the cache isn't cleared while the failing query is still settling.

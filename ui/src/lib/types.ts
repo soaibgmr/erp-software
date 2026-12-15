@@ -487,6 +487,8 @@ export interface InvoiceSummary {
   customerId: string | null;
   customerName: string | null;
   customerMobile: string | null;
+  // Optional: full registration ("KL 07 CB 4412") or just its last digits.
+  vehicleNumber: string | null;
   itemCount: number;
   grandTotal: string;
   paidTotal: string;
@@ -596,6 +598,7 @@ export interface HeldCart {
     lines: ({ kind: "ITEM"; itemId: string } | { kind: "LABOUR"; labourServiceId: string })[] &
       { quantity: number; discount?: number }[];
     billDiscount?: { type: "AMOUNT" | "PERCENT"; value: number } | null;
+    vehicleNumber?: string | null;
   };
   createdAt: string;
   createdBy: UserRef | null;

@@ -50,6 +50,7 @@ export interface AuthUserRecord {
   businessStatus: BusinessStatus;
   role: { id: string; key: string | null; permissions: string[] };
   branchIds: string[];
+  passwordChangedAt: Date | null;
 }
 
 export interface UserCredentials {

@@ -1,5 +1,7 @@
 # Moving ERP Software to new accounts (GitHub, Vercel, Supabase)
 
+> **Fresh start with no data to copy?** Use [`FRESH_ACCOUNT_SETUP.md`](FRESH_ACCOUNT_SETUP.md) instead (written so you can hand it to an AI agent).
+
 This guide moves the whole project to **new accounts**:
 
 | What | Old | New |

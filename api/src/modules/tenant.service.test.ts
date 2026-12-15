@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { demoRequestSchema } from "@erp-software/shared";
@@ -104,7 +104,7 @@ describe("Company data stays separate", () => {
 });
 
 describe("Login and shop status", () => {
-  function login(status: BusinessStatus, password = "right-password", limiter = new FakeLimiter()) {
+  function login(status: BusinessStatus, password = "right-password", limiter = new FakeLimiter(), ip = "10.0.0.1") {
     const hash = bcrypt.hashSync("right-password", 4);
     const users = stub<IUserRepository>({
       findCredentialsByIdentifier: async (identifier) =>
@@ -124,7 +124,7 @@ describe("Login and shop status", () => {
       new FakeAudit(),
       limiter,
     );
-    return svc.login({ identifier: "9876543210", password });
+    return svc.login({ identifier: "9876543210", password }, ip);
   }
 
   it("an active shop's owner gets tokens", async () => {
@@ -148,11 +148,26 @@ describe("Login and shop status", () => {
     await expectHttp(login("ACTIVE", "right-password", limiter), 429);
   });
 
-  it("a successful sign-in clears earlier failures", async () => {
+  it("a successful sign-in clears that device's earlier failures", async () => {
     const limiter = new FakeLimiter();
     for (let i = 0; i < 7; i++) await expectHttp(login("ACTIVE", `guess-${i}`, limiter), 401);
     await login("ACTIVE", "right-password", limiter);
-    expect(limiter.counts.size).toBe(0);
+    expect(limiter.counts.has("login:9876543210@10.0.0.1")).toBe(false);
+    await expectHttp(login("ACTIVE", "guess-again", limiter), 401);
+  });
+
+  it("someone guessing from elsewhere can't lock the real user out", async () => {
+    const limiter = new FakeLimiter();
+    for (let i = 0; i < 8; i++) await expectHttp(login("ACTIVE", `guess-${i}`, limiter, "203.0.113.9"), 401);
+    await expectHttp(login("ACTIVE", "right-password", limiter, "203.0.113.9"), 429);
+    const res = await login("ACTIVE", "right-password", limiter, "10.0.0.1");
+    expect(res.token).toBeTruthy();
+  });
+
+  it("still locks the account when wrong passwords come from many addresses", async () => {
+    const limiter = new FakeLimiter();
+    for (let i = 0; i < 50; i++) await expectHttp(login("ACTIVE", `guess-${i}`, limiter, `198.51.100.${i}`), 401);
+    await expectHttp(login("ACTIVE", "right-password", limiter, "10.0.0.1"), 429);
   });
 
   it("a wrong password never reveals the shop's status", async () => {
@@ -181,6 +196,40 @@ describe("Token audiences", () => {
       Promise.resolve().then(() => run(token)),
       401,
     );
+  });
+});
+
+describe("Password change signs out other devices", () => {
+  const changedAt = new Date("2026-12-16T10:00:00Z");
+  const middleware = new AuthMiddleware(
+    stub<IUserRepository>({
+      findAuthUser: async () => ({
+        id: ids.owner,
+        status: "ACTIVE",
+        businessId: ids.business,
+        businessStatus: "ACTIVE",
+        role: { id: ids.ownerRole, key: "OWNER", permissions: [] },
+        branchIds: [ids.branchA],
+        passwordChangedAt: changedAt,
+      }),
+    }),
+    stub<IBranchRepository>({}),
+  );
+  const tokenAt = (date: Date) =>
+    jwt.sign({ sub: ids.owner, iat: Math.floor(date.getTime() / 1000) }, env.JWT_SECRET, { expiresIn: "100y" });
+  const run = async (token: string) => {
+    const res = { locals: {} as Record<string, unknown> };
+    await middleware.requireAuth({ headers: { authorization: `Bearer ${token}` } } as never, res as never, () => {});
+    return res.locals;
+  };
+
+  it("refuses an access token issued before the password changed", async () => {
+    await expectHttp(run(tokenAt(new Date("2026-12-16T09:59:00Z"))), 401);
+  });
+
+  it("accepts a token issued after it", async () => {
+    const locals = await run(tokenAt(new Date("2026-12-16T10:00:30Z")));
+    expect((locals.auth as { userId: string }).userId).toBe(ids.owner);
   });
 });
 
@@ -259,9 +308,10 @@ describe("AccountService", () => {
   it("sends a reset link only when the account has an email, and says nothing either way", async () => {
     const { svc, mail } = accounts();
     await svc.forgotPassword("9999999999");
+    await new Promise((r) => setTimeout(r, 10)); // the email goes out in the background
     expect(mail.sent).toHaveLength(0);
     await svc.forgotPassword("9876543210");
-    expect(mail.sent[0]!.html).toContain("/reset-password?token=");
+    await vi.waitFor(() => expect(mail.sent[0]!.html).toContain("/reset-password?token="));
   });
 
   it("a used or expired reset link is refused", async () => {

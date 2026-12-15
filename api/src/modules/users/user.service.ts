@@ -9,7 +9,7 @@ import { BCRYPT_ROUNDS } from "../../common/constants";
 import type { AuthContext } from "../../common/auth-context";
 import { badRequest, fieldErrors, forbidden, notFound, unauthorized } from "../../common/http-error";
 import type { Paginated } from "../../common/pagination";
-import { ACCOUNT_LOCK, assertNotLocked, type IAttemptLimiter } from "../../common/attempt-limiter";
+import { signInLock, type IAttemptLimiter } from "../../common/attempt-limiter";
 import type { IAuditService } from "../audit/interfaces/iaudit.service";
 import type { IBranchRepository } from "../branches/interfaces/ibranch.repository";
 import type { IBusinessRepository } from "../business/interfaces/ibusiness.repository";
@@ -56,16 +56,16 @@ export class UserService implements IUserService {
 
   async login({ identifier, password }: LoginDto, ip?: string): Promise<AuthResponseDto> {
     // Locks the identifier (known account or not, so the lock reveals nothing) after repeated wrong passwords.
-    const lockKey = `login:${identifier.trim().toLowerCase()}`;
-    await assertNotLocked(this.limiter, lockKey);
+    const lock = signInLock(this.limiter, "login", identifier, ip);
+    await lock.assert();
     const found = await this.users.findCredentialsByIdentifier(identifier);
     const valid = await bcrypt.compare(password, found?.passwordHash ?? DUMMY_HASH);
 
     if (!found || !valid || found.status !== "ACTIVE") {
-      await this.limiter.hit(lockKey, ACCOUNT_LOCK.windowMs);
+      await lock.fail();
       throw unauthorized(INVALID_CREDENTIALS);
     }
-    await this.limiter.reset(lockKey);
+    await lock.succeed();
     // Only after the password matched, so the shop's status is not revealed to strangers.
     assertBusinessActive(found.businessStatus);
 
@@ -115,7 +115,7 @@ export class UserService implements IUserService {
     }
 
     await this.users.updatePasswordHash(auth.userId, await bcrypt.hash(newPassword, BCRYPT_ROUNDS));
-    // Sign out every other session; existing access tokens expire on their own.
+    // Signs out every session, this one too (access tokens issued before the change are refused).
     await this.refreshTokens.revokeAllForUser(auth.userId);
   }
 

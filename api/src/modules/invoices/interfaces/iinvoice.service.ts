@@ -51,6 +51,8 @@ export interface IInvoiceService {
   print(auth: AuthContext, id: string): Promise<InvoicePrintDto>;
   // Stock comes back, payments are refunded by method, the number is kept.
   cancel(auth: AuthContext, id: string, reason: string): Promise<InvoiceDetailDto>;
+  // Corrects the optional vehicle number after billing (not a GST field); null clears it. Audited.
+  setVehicleNumber(auth: AuthContext, id: string, vehicleNumber: string | null): Promise<InvoiceDetailDto>;
 }
 
 // A customer's old dues entered at go-live (an OPENING_BALANCE invoice).

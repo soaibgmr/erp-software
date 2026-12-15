@@ -44,6 +44,13 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     return;
   }
 
+  // Other client errors from body-parser (body too large 413, unsupported charset 415…): answer with
+  // their status instead of a 500, and don't report them as server faults.
+  if (typeof err?.status === "number" && err.status >= 400 && err.status < 500 && err.expose) {
+    sendError(res, err.status, err.status === 413 ? "PAYLOAD_TOO_LARGE" : "BAD_REQUEST", String(err.message));
+    return;
+  }
+
   req.log?.error({ err }, "Unhandled error");
   reportError(err, req, res);
   sendError(res, 500, "INTERNAL_ERROR", "Internal server error");

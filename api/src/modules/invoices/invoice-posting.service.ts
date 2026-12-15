@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { inject, injectable } from "inversify";
 import bcrypt from "bcryptjs";
 import {
@@ -127,8 +127,33 @@ export class InvoicePostingService implements IInvoicePostingService {
     let invoiceId: string;
     try {
       invoiceId = await this.uow.run(async (tx) => {
+        // Selling on credit within the limit: re-check the limit under a lock on the customer, since
+        // another counter may have sold to them on credit after the check above.
+        if (unpaidPaise > 0 && !creditExceeded && !hasPermission(auth, "credit.override")) {
+          const owed = await this.invoices.lockCustomerOutstanding(tx, customer.id);
+          if (owed + unpaidPaise > Math.round(Number(customer.creditLimit) * 100)) {
+            throw approvalRequired("A manager must approve dues above the customer's limit", ["credit"]);
+          }
+        }
+        if (!(await this.shifts.holdOpen(tx, shiftId))) {
+          throw conflict("Your shift was closed while charging. Open a new shift and charge again.");
+        }
+        const newId = randomUUID();
+        // The idempotency row goes in first: an identical retry running at the same time then waits
+        // on its primary key and is answered with this invoice, instead of racing for the same stock
+        // and failing with "not enough stock".
+        if (idempotencyKey) {
+          await this.invoices.saveIdempotency(tx, {
+            userId: auth.userId,
+            key: idempotencyKey,
+            scope: SCOPE,
+            requestHash,
+            resourceId: newId,
+          });
+        }
         const { number } = await this.sequences.next(tx, branchId, "INVOICE");
         const { id } = await this.invoices.create(tx, {
+          id: newId,
           number,
           branchId,
           shiftId,
@@ -153,6 +178,7 @@ export class InvoicePostingService implements IInvoicePostingService {
           grandTotal: rupees(totalPaise),
           paidTotal: rupees(paidPaise),
           notes: input.notes ?? null,
+          vehicleNumber: input.vehicleNumber ?? null,
           discountApprovedById: approvals.includes("discount") ? approverId : null,
           creditApprovedById: approvals.includes("credit") ? approverId : null,
           createdById: auth.userId,
@@ -215,15 +241,6 @@ export class InvoicePostingService implements IInvoicePostingService {
         await this.invoices.addOutboxEvent(tx, auth.businessId, "InvoicePosted", { invoiceId: id, number, branchId });
         // Scoped to the charging branch (already access-checked), so a cart id from elsewhere does nothing.
         if (input.heldCartId) await this.heldCarts.softDelete(input.heldCartId, branchId, tx);
-        if (idempotencyKey) {
-          await this.invoices.saveIdempotency(tx, {
-            userId: auth.userId,
-            key: idempotencyKey,
-            scope: SCOPE,
-            requestHash,
-            resourceId: id,
-          });
-        }
         if (approverId) {
           await this.audit.record(
             auth,
@@ -270,7 +287,9 @@ export class InvoicePostingService implements IInvoicePostingService {
     const stored = await this.invoices.findIdempotency(auth.userId, key);
     if (!stored) return null;
     if (stored.scope !== SCOPE || stored.requestHash !== requestHash) {
-      throw conflict("This Idempotency-Key was already used for a different request");
+      throw conflict(
+        "This bill was already sent with different details and may be saved. Check Invoices before charging again.",
+      );
     }
     return { invoice: await this.invoiceService.getById(auth, stored.resourceId), replayed: true };
   }
@@ -308,7 +327,9 @@ export class InvoicePostingService implements IInvoicePostingService {
       manager &&
       (isOwner || (needed.every((p) => manager.role.permissions.includes(p)) && manager.branchIds.includes(branchId)));
     if (!valid || !allowed) {
-      await this.limiter.hit(accountKey, ACCOUNT_LOCK.windowMs);
+      // Only tries from the manager's own shop count against their account, so a counter in another
+      // shop can't lock this shop's managers out of approving.
+      if (creds && creds.businessId === auth.businessId) await this.limiter.hit(accountKey, ACCOUNT_LOCK.windowMs);
       await this.limiter.hit(cashierKey, ACCOUNT_LOCK.windowMs);
       throw approvalRequired(
         `Wrong mobile number or password, or that account can't approve ${what} in this branch`,

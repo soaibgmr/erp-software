@@ -52,6 +52,7 @@ export interface CartBody {
 export interface ChargeBody extends CartBody {
   payments: { mode: PaymentMethod; amount: number; tendered?: number | null; reference?: string | null }[];
   notes?: string | null;
+  vehicleNumber?: string | null;
   expectedTotal?: number;
   heldCartId?: string;
   // The approving manager signs in with their mobile number (or email).
@@ -75,7 +76,8 @@ export function useCharge() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ body, key }: { body: ChargeBody; key: string }) =>
-      api.post<InvoiceDetail>("/invoices", body, { headers: { "Idempotency-Key": key } }),
+      // A timeout ends as NETWORK; the same key can then be retried safely (the server replays the bill).
+      api.post<InvoiceDetail>("/invoices", body, { headers: { "Idempotency-Key": key }, timeoutMs: 30_000 }),
     onSuccess: () => invalidateSales(qc),
   });
 }
@@ -100,7 +102,8 @@ export function useHeldCarts() {
 export function useHoldCart() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: CartBody & { label?: string | null }) => api.post<HeldCart>("/pos/held-carts", body),
+    mutationFn: (body: CartBody & { label?: string | null; vehicleNumber?: string | null }) =>
+      api.post<HeldCart>("/pos/held-carts", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["held-carts"] }),
   });
 }
@@ -203,6 +206,15 @@ export function useCancelInvoice() {
   return useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       api.post<InvoiceDetail>(`/invoices/${id}/cancel`, { reason }),
+    onSuccess: () => invalidateSales(qc),
+  });
+}
+
+export function useSetVehicleNumber() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, vehicleNumber }: { id: string; vehicleNumber: string | null }) =>
+      api.patch<InvoiceDetail>(`/invoices/${id}/vehicle-number`, { vehicleNumber }),
     onSuccess: () => invalidateSales(qc),
   });
 }

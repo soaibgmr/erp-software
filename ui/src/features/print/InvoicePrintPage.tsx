@@ -89,7 +89,7 @@ function A4Invoice({ data, print }: { data: InvoicePrint; print: PrintSettings }
         </div>
         <div className="p-3">
           <BoxLabel>Vehicle</BoxLabel>
-          <p className="text-slate">—</p>
+          <p className={inv.vehicleNumber ? "font-semibold text-ink" : "text-slate"}>{inv.vehicleNumber ?? "—"}</p>
         </div>
         <div className="space-y-0.5 p-3">
           <BoxLabel>Invoice</BoxLabel>
@@ -287,6 +287,7 @@ function ThermalReceipt({ data, footerText }: { data: InvoicePrint; footerText?:
       {inv.createdBy && <Row l="Cashier" r={inv.createdBy.name} />}
       {inv.customerName && <Row l={inv.customerName} r={inv.customerMobile ? formatMobile(inv.customerMobile) : ""} />}
       {inv.customerGstin && <Row l="GSTIN" r={inv.customerGstin} />}
+      {inv.vehicleNumber && <Row l="Vehicle" r={inv.vehicleNumber} />}
       {rule}
       {inv.lines.map((l) => (
         <div key={l.id} className="mb-1">

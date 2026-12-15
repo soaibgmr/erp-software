@@ -1,6 +1,17 @@
 import { z } from "zod";
 import { loginIdentifierSchema, optionalText, requiredText } from "./common.js";
 import { ITEM_UNITS, moneySchema, positiveQuantitySchema } from "./inventory.js";
+import { cleanVehicleNumber, VEHICLE_NUMBER_MAX, VEHICLE_NUMBER_PATTERN } from "../reg-number.js";
+
+// Optional vehicle number on a bill: full registration or just the last digits (see cleanVehicleNumber).
+export const vehicleNumberSchema = z
+  .string()
+  .transform(cleanVehicleNumber)
+  .refine((v) => v === null || (v.length <= VEHICLE_NUMBER_MAX && VEHICLE_NUMBER_PATTERN.test(v)), {
+    message: `Letters and digits only, up to ${VEHICLE_NUMBER_MAX}`,
+  })
+  .nullable()
+  .optional();
 
 // ---------- Payments ----------
 
@@ -101,6 +112,7 @@ export const invoiceCreateSchema = z.strictObject({
   billDiscount: billDiscountSchema.nullable().optional(),
   payments: z.array(paymentInputSchema).max(5).default([]),
   notes: optionalText(300),
+  vehicleNumber: vehicleNumberSchema,
   // The total the cashier saw; the charge is refused (409) if server prices differ.
   expectedTotal: moneySchema.optional(),
   heldCartId: z.uuid().optional(),
@@ -109,6 +121,10 @@ export const invoiceCreateSchema = z.strictObject({
 export type InvoiceCreate = z.output<typeof invoiceCreateSchema>;
 
 export const invoiceCancelSchema = z.strictObject({ reason: requiredText(200) });
+
+// Correcting the vehicle number after billing; null clears it.
+export const invoiceVehicleNumberSchema = z.strictObject({ vehicleNumber: vehicleNumberSchema });
+export type InvoiceVehicleNumber = z.output<typeof invoiceVehicleNumberSchema>;
 
 // ---------- Old dues (opening balance) ----------
 
@@ -179,6 +195,7 @@ export const heldCartCreateSchema = z.strictObject({
   customerId: z.uuid().nullable().optional(),
   lines: cartLines,
   billDiscount: billDiscountSchema.nullable().optional(),
+  vehicleNumber: vehicleNumberSchema,
 });
 export type HeldCartCreate = z.output<typeof heldCartCreateSchema>;
 

@@ -2,6 +2,7 @@ import { inject, injectable } from "inversify";
 import {
   DOCUMENT_TYPE_DEFAULTS,
   DOCUMENT_TYPES,
+  MAX_DOCUMENT_NUMBER_LENGTH,
   financialYearLabel,
   financialYearStart,
   formatDocumentNumber,
@@ -9,7 +10,7 @@ import {
 import { TYPES } from "../../config/ioc.types";
 import { env } from "../../config/env";
 import { canAccessBranch, type AuthContext } from "../../common/auth-context";
-import { conflict, forbidden, notFound } from "../../common/http-error";
+import { conflict, fieldErrors, forbidden, notFound } from "../../common/http-error";
 import type { Db } from "../../common/prisma-types";
 import type { IAuditService } from "../audit/interfaces/iaudit.service";
 import type { IBranchRepository } from "../branches/interfaces/ibranch.repository";
@@ -58,6 +59,18 @@ export class DocumentSequenceService implements IDocumentSequenceService {
       );
     }
 
+    if (GST_SERIES.has(docType)) {
+      const { others } = await this.sequences.siblingPrefixes(branchId, docType, fy);
+      if (others.some((o) => o.prefix === prefix)) {
+        throw fieldErrors([
+          {
+            path: "prefix",
+            message: `Another branch already uses ${prefix}. Each branch needs its own prefix so GST invoice numbers never repeat.`,
+          },
+        ]);
+      }
+    }
+
     await this.sequences.upsertFormat(branchId, docType, fy, prefix, padding);
     const after: DocumentSequenceRow = { docType, financialYear: fy, prefix, padding, nextNumber: 1 };
     await this.audit.record(auth, {
@@ -93,13 +106,38 @@ export class DocumentSequenceService implements IDocumentSequenceService {
   ): Promise<DocumentSequenceRow> {
     const previous = await this.sequences.findLatestBefore(branchId, docType, fy, db);
     const d = DOCUMENT_TYPE_DEFAULTS[docType];
-    return {
-      docType,
-      financialYear: fy,
-      prefix: previous?.prefix ?? d.prefix,
-      padding: previous?.padding ?? d.padding,
-      nextNumber: 1,
-    };
+    let prefix = previous?.prefix ?? d.prefix;
+    let padding = previous?.padding ?? d.padding;
+    if (GST_SERIES.has(docType)) {
+      prefix = await this.uniquePrefix(branchId, docType, fy, prefix, db);
+      padding = Math.min(padding, MAX_DOCUMENT_NUMBER_LENGTH - 4 - prefix.length);
+    }
+    return { docType, financialYear: fy, prefix, padding, nextNumber: 1 };
+  }
+
+  // GST needs invoice and credit note numbers unique per GSTIN per financial year, and branches
+  // usually share the business GSTIN. A branch keeps its prefix unless an older branch of the same
+  // business uses it; then it gets the prefix plus its code's letters (INVBR), or a spare letter.
+  private async uniquePrefix(branchId: string, docType: DocumentType, fy: number, wanted: string, db?: Db) {
+    const { self, others } = await this.sequences.siblingPrefixes(branchId, docType, fy, db);
+    if (!self) return wanted;
+    const clash = (p: string, olderOnly: boolean) =>
+      others.some((o) => o.prefix === p && (!olderOnly || o.branchCreatedAt < self.createdAt));
+    if (!clash(wanted, true)) return wanted;
+    const base = DOCUMENT_TYPE_DEFAULTS[docType].prefix;
+    const letters = self.code.toUpperCase().replace(/[^A-Z]/g, "");
+    const candidates = [
+      (base + letters).slice(0, 6),
+      ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        .split("")
+        .map((c) => `${base}${letters.slice(0, 5 - base.length)}${c}`.slice(0, 6)),
+    ];
+    const free = candidates.find((p) => p !== base && !clash(p, false));
+    if (!free)
+      throw conflict(
+        `Set a ${DOCUMENT_TYPE_DEFAULTS[docType].label} prefix for this branch in Settings → Number series`,
+      );
+    return free;
   }
 
   private async assertBranch(auth: AuthContext, branchId: string) {
@@ -107,6 +145,9 @@ export class DocumentSequenceService implements IDocumentSequenceService {
     if (!(await this.branches.findById(auth.businessId, branchId))) throw notFound("Branch not found");
   }
 }
+
+// Tax documents: their numbers must not repeat across branches of the same GSTIN.
+const GST_SERIES = new Set<DocumentType>(["INVOICE", "CREDIT_NOTE"]);
 
 const toDto = (branchId: string, row: DocumentSequenceRow): DocumentSequenceResponseDto => ({
   ...row,

@@ -5,6 +5,7 @@ import { paginationQuery, searchQuery } from "../../common/schemas";
 export {
   creditNoteCreateSchema as createCreditNoteSchema,
   invoiceCancelSchema as cancelInvoiceSchema,
+  invoiceVehicleNumberSchema as setVehicleNumberSchema,
   invoiceCreateSchema as createInvoiceSchema,
   openingBalanceCreateSchema as createOpeningBalanceSchema,
   paymentCreateSchema as createPaymentSchema,

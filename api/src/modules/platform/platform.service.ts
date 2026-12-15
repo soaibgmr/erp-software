@@ -6,7 +6,7 @@ import { env } from "../../config/env";
 import { BCRYPT_ROUNDS } from "../../common/constants";
 import { badRequest, fieldErrors, notFound, unauthorized } from "../../common/http-error";
 import type { Paginated } from "../../common/pagination";
-import { ACCOUNT_LOCK, assertNotLocked, type IAttemptLimiter } from "../../common/attempt-limiter";
+import { ACCOUNT_LOCK, assertNotLocked, signInLock, type IAttemptLimiter } from "../../common/attempt-limiter";
 import { PLATFORM_AUDIENCE } from "../../common/tenant";
 import type { IAuditService } from "../audit/interfaces/iaudit.service";
 import type { IMailService } from "../mail/interfaces/imail.service";
@@ -42,16 +42,16 @@ export class PlatformService implements IPlatformService {
     @inject(TYPES.AttemptLimiter) private readonly limiter: IAttemptLimiter,
   ) {}
 
-  async login(email: string, password: string): Promise<PlatformLoginResponseDto> {
-    const lockKey = `platform-login:${email.trim().toLowerCase()}`;
-    await assertNotLocked(this.limiter, lockKey);
+  async login(email: string, password: string, ip?: string): Promise<PlatformLoginResponseDto> {
+    const lock = signInLock(this.limiter, "platform-login", email, ip);
+    await lock.assert();
     const found = await this.platform.findAdminCredentials(email);
     const valid = await bcrypt.compare(password, found?.passwordHash ?? DUMMY_HASH);
     if (!found || !valid) {
-      await this.limiter.hit(lockKey, ACCOUNT_LOCK.windowMs);
+      await lock.fail();
       throw unauthorized("Email or password is incorrect");
     }
-    await this.limiter.reset(lockKey);
+    await lock.succeed();
 
     await this.platform.touchAdminLogin(found.id);
     const { passwordHash: _hash, ...admin } = found;

@@ -181,6 +181,7 @@ export interface InvoiceMailInput {
     dueDate: Date | null;
     customerName: string | null;
     customerGstin: string | null;
+    vehicleNumber?: string | null;
     lines: { description: string; quantity: string; unit: string; rate: string; gstRate: number; total: string }[];
     discountTotal: string;
     taxableTotal: string;
@@ -267,7 +268,7 @@ export function invoiceMail({ business, invoice }: InvoiceMailInput): MailConten
 <p style="margin:4px 0 0;font-size:15px;font-weight:700;color:#1f2933">${escapeHtml(invoice.number)}</p>
 <p style="margin:2px 0 0;font-size:13px;color:#52606d">${escapeHtml(date(invoice.date))}</p></td></tr></table>
 <p style="margin:20px 0 4px;font-size:12px;color:#52606d">Bill to</p>
-<p style="margin:0;font-size:15px;color:#1f2933">${escapeHtml(invoice.customerName ?? "Customer")}${invoice.customerGstin ? `<br><span style="font-size:12px;color:#52606d">GSTIN ${escapeHtml(invoice.customerGstin)}</span>` : ""}</p>
+<p style="margin:0;font-size:15px;color:#1f2933">${escapeHtml(invoice.customerName ?? "Customer")}${invoice.customerGstin ? `<br><span style="font-size:12px;color:#52606d">GSTIN ${escapeHtml(invoice.customerGstin)}</span>` : ""}${invoice.vehicleNumber ? `<br><span style="font-size:12px;color:#52606d">Vehicle ${escapeHtml(invoice.vehicleNumber)}</span>` : ""}</p>
 <table role="presentation" width="100%" style="border-collapse:collapse;margin-top:18px">
 <tr><th style="${th}">Item</th><th style="${th};${num}">Qty</th><th style="${th};${num}">Rate</th><th style="${th};${num}">Amount</th></tr>
 ${rows}</table>
@@ -283,6 +284,7 @@ ${business.phone || business.email ? `<p style="margin:6px 0 0;font-size:12px;co
     `${business.name}${business.gstin ? ` (GSTIN ${business.gstin})` : ""}`,
     `Tax invoice ${invoice.number} · ${date(invoice.date)}`,
     `Bill to: ${invoice.customerName ?? "Customer"}`,
+    ...(invoice.vehicleNumber ? [`Vehicle: ${invoice.vehicleNumber}`] : []),
     "",
     ...invoice.lines.map(
       (l) => `${l.description}  ${formatQty(l.quantity)} ${l.unit} × ${money(l.rate)} = ${money(l.total)}`,

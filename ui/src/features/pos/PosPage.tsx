@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ChevronLeft, Clock, Keyboard, PauseCircle, Power, Printer, Smartphone } from "lucide-react";
-import { convertQuantity, placeOfSupplyFor, priceCart, supplyTypeFor, type PrintFormat } from "@erp-software/shared";
+import {
+  cleanVehicleNumber,
+  convertQuantity,
+  placeOfSupplyFor,
+  priceCart,
+  supplyTypeFor,
+  type PrintFormat,
+} from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Logo } from "@/app/AppShell";
 import { useHotkey } from "@/app/hotkeys";
@@ -387,8 +394,7 @@ function PosScreen({
         available: l.available === null ? null : Number(l.available),
         baseUnit: l.itemUnit ?? l.unit,
         baseRate: l.itemRate === null ? Number(l.rate) : Number(l.itemRate),
-        baseAvailable:
-          l.available === null ? null : convertQuantity(l.available, l.unit, l.itemUnit ?? l.unit),
+        baseAvailable: l.available === null ? null : convertQuantity(l.available, l.unit, l.itemUnit ?? l.unit),
       }));
       dispatch({
         type: "load",
@@ -396,6 +402,7 @@ function PosScreen({
         customer: q.customer,
         billDiscount: held.cart.billDiscount ?? null,
         heldCartId: held.id,
+        vehicleNumber: held.cart.vehicleNumber ?? null,
       });
       onHeldClose();
       toast({ message: `Resumed ${held.label || held.customerName || "held cart"}` });
@@ -414,6 +421,7 @@ function PosScreen({
         body: {
           ...body,
           payments,
+          vehicleNumber: cart.vehicleNumber.trim() || null,
           expectedTotal: totals.totalPaise / 100,
           heldCartId: cart.heldCartId ?? undefined,
           override,
@@ -466,7 +474,7 @@ function PosScreen({
 
   const holdCart = async (label: string) => {
     try {
-      await hold.mutateAsync({ ...body, label: label || null });
+      await hold.mutateAsync({ ...body, label: label || null, vehicleNumber: cart.vehicleNumber.trim() || null });
       dispatch({ type: "clear" });
       setHolding(false);
       toast({ message: "Cart held" });
@@ -622,6 +630,7 @@ function PosScreen({
         totalPaise={totals.totalPaise}
         mode={mode}
         customer={cart.customer}
+        vehicleNumber={cleanVehicleNumber(cart.vehicleNumber)}
         busy={charge.isPending}
         onClose={() => {
           setPaying(false);

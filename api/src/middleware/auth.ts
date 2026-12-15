@@ -27,12 +27,14 @@ export class AuthMiddleware {
     if (!header?.startsWith("Bearer ")) throw unauthorized();
 
     let userId: string;
+    let issuedAt: number;
     try {
       const payload = jwt.verify(header.slice(7), env.JWT_SECRET);
       if (typeof payload === "string" || !payload.sub) throw new Error("Invalid payload");
       // Platform-admin tokens never open shop data.
       if (payload.aud === PLATFORM_AUDIENCE) throw new Error("Wrong audience");
       userId = payload.sub;
+      issuedAt = payload.iat ?? 0;
     } catch {
       throw unauthorized("Invalid or expired token");
     }
@@ -40,6 +42,10 @@ export class AuthMiddleware {
     // Re-read the user so deactivation, role and branch changes take effect immediately.
     const user = await this.users.findAuthUser(userId);
     if (!user || user.status !== "ACTIVE") throw unauthorized();
+    // A password change or reset signs out every token issued before it (iat is in whole seconds).
+    if (user.passwordChangedAt && issuedAt < Math.floor(user.passwordChangedAt.getTime() / 1000)) {
+      throw unauthorized("Invalid or expired token");
+    }
     assertBusinessActive(user.businessStatus);
 
     res.locals.auth = {

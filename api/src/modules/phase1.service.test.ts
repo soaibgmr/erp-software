@@ -181,6 +181,19 @@ describe("RoleService", () => {
     );
   });
 
+  it("non-owners can't change a role stronger than their own", async () => {
+    const stronger = { ...roles.counter, id: "strong", key: null, isSystem: false, permissions: ["settings.manage"] };
+    const svc2 = new RoleService(
+      stub<IRoleRepository>({
+        findById: async () => stronger as never,
+        existsByName: async () => false,
+      }),
+      new FakeAudit(),
+    );
+    await expectHttp(svc2.update(authFor("manager"), "strong", { permissions: [] }), 403);
+    await expectHttp(svc2.remove(authFor("manager"), "strong"), 403);
+  });
+
   it("the Owner role can't be edited", async () => {
     await expectHttp(svc.update(authFor("owner"), ids.ownerRole, { permissions: [] }), 400);
   });
@@ -252,9 +265,60 @@ describe("DocumentSequenceService", () => {
       return { sequence: 1874, prefix: "INV", padding: 5 };
     },
     findForYear: async () => [{ docType: "INVOICE", financialYear: 2026, prefix: "INV", padding: 5, nextNumber: 12 }],
+    siblingPrefixes: async () => ({ self: { code: "MAIN", createdAt: new Date("2026-01-01") }, others: [] }),
   });
   const branches = stub<IBranchRepository>({ findById: async (id) => branch(id) });
   const svc = new DocumentSequenceService(repo, branches, new FakeAudit());
+
+  // A second branch sharing the business GSTIN, opened after MAIN which already uses INV.
+  function secondBranch(code: string, otherPrefixes: string[], previous: string | null = null) {
+    const defaults: { prefix: string; padding: number }[] = [];
+    const svc2 = new DocumentSequenceService(
+      stub<IDocumentSequenceRepository>({
+        findLatestBefore: async () =>
+          previous ? { docType: "INVOICE", financialYear: 2025, prefix: previous, padding: 5, nextNumber: 40 } : null,
+        siblingPrefixes: async () => ({
+          self: { code, createdAt: new Date("2026-06-01") },
+          others: otherPrefixes.map((prefix) => ({ prefix, branchCreatedAt: new Date("2026-01-01") })),
+        }),
+        take: async (_db, _b, _t, _fy, d) => {
+          defaults.push(d);
+          return { sequence: 1, prefix: d.prefix, padding: d.padding };
+        },
+        findForYear: async () => [],
+        upsertFormat: async () => {},
+      }),
+      branches,
+      new FakeAudit(),
+    );
+    return { svc: svc2, defaults };
+  }
+
+  it("gives a newer branch its own invoice prefix so numbers never repeat under one GSTIN", async () => {
+    const { svc: s2 } = secondBranch("BR2", ["INV"]);
+    const issued = await s2.next({} as never, ids.branchB, "INVOICE", new Date("2026-11-09T06:18:00Z"));
+    expect(issued.number).toBe("INVBR-26-00001");
+  });
+
+  it("moves a branch off a prefix it shared last year with an older branch", async () => {
+    const { svc: s2 } = secondBranch("BR2", ["INV"], "INV");
+    expect((await s2.next({} as never, ids.branchB, "INVOICE", new Date("2026-11-09T06:18:00Z"))).number).toBe(
+      "INVBR-26-00001",
+    );
+  });
+
+  it("falls back to a spare letter when the code's letters are taken", async () => {
+    const { svc: s2 } = secondBranch("BR2", ["INV", "INVBR"]);
+    expect((await s2.next({} as never, ids.branchB, "INVOICE", new Date("2026-11-09T06:18:00Z"))).number).toBe(
+      "INVBRA-26-00001",
+    );
+  });
+
+  it("refuses a prefix another branch already uses for invoices", async () => {
+    const { svc: s2 } = secondBranch("BR2", ["INV"]);
+    await expectHttp(s2.update(authFor("owner"), ids.branchA, "INVOICE", { prefix: "INV", padding: 5 }), 400);
+    await s2.update(authFor("owner"), ids.branchA, "INVOICE", { prefix: "WEST", padding: 5 });
+  });
 
   it("formats the issued number with the financial year of the date (IST)", async () => {
     const issued = await svc.next({} as never, ids.branchA, "INVOICE", new Date("2026-11-09T06:18:00Z"));

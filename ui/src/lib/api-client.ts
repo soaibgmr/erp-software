@@ -72,15 +72,35 @@ export const session = {
   get branchId() {
     return storage.get(BRANCH_KEY);
   },
-  // Signing out forgets the branch too, so the next person (maybe of another shop) starts clean.
+  // Signing out forgets the branch and the POS carts too, so the next person (maybe of another shop)
+  // starts clean.
   clear() {
     this.set(null);
     storage.set(BRANCH_KEY, null);
+    try {
+      for (const key of Object.keys(sessionStorage)) if (key.startsWith("ami.pos.")) sessionStorage.removeItem(key);
+    } catch {
+      // Storage blocked: nothing was kept there.
+    }
   },
   set branchId(id: string | null) {
     storage.set(BRANCH_KEY, id);
   },
 };
+
+export const TOKEN_STORAGE_KEY = TOKEN_KEY;
+
+// The user a token belongs to (its `sub`), without verifying it: only used to tell a token rotation
+// (same user) from someone else signing in in another tab.
+export function tokenSubject(token: string | null): string | null {
+  if (!token) return null;
+  try {
+    const payload = token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/");
+    return (JSON.parse(atob(payload)) as { sub?: string }).sub ?? null;
+  } catch {
+    return null;
+  }
+}
 
 let onSessionExpired: () => void = () => {};
 export const setSessionExpiredHandler = (fn: () => void) => {
@@ -104,7 +124,11 @@ interface RequestOptions {
   headers?: Record<string, string>;
   // Send this token instead of the shop session (the platform admin console). No refresh, no branch header.
   bearer?: string | null;
+  // Give up after this long and throw NETWORK (e.g. the POS charge, so the counter is never stuck).
+  timeoutMs?: number;
 }
+
+const NETWORK_MESSAGE = "The server didn't respond. Check the connection and try again.";
 
 function buildUrl(path: string, query?: Query) {
   const url = new URL(API_URL + path);
@@ -114,7 +138,10 @@ function buildUrl(path: string, query?: Query) {
   return url.toString();
 }
 
-let refreshing: Promise<boolean> | null = null;
+// "unreachable" = network error or server error: keep the session and let the user retry, instead of
+// signing a cashier out in the middle of a sale because of a blip at the moment the token expired.
+type RefreshResult = "ok" | "expired" | "unreachable";
+let refreshing: Promise<RefreshResult> | null = null;
 
 // Runs fn while holding a lock shared by every tab of this site, so two tabs never send the same
 // refresh token (the API treats a reused refresh token as theft and signs the user out everywhere).
@@ -128,28 +155,48 @@ function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
 // One refresh at a time; concurrent 401s wait for the same rotation. `usedToken` is the access
 // token the failed request carried: if storage already holds a newer one, another tab (or an
 // earlier refresh in this tab) rotated the session, and we just retry with it.
-function refreshSession(usedToken: string | null): Promise<boolean> {
-  refreshing ??= withRefreshLock(async () => {
-    if (session.token && session.token !== usedToken) return true;
+function refreshSession(usedToken: string | null): Promise<RefreshResult> {
+  refreshing ??= withRefreshLock(async (): Promise<RefreshResult> => {
+    if (session.token && session.token !== usedToken) return "ok";
     const refreshToken = session.refreshToken;
-    if (!refreshToken) return false;
+    if (!refreshToken) return "expired";
     try {
       const res = await fetch(buildUrl("/auth/refresh"), {
         method: "POST",
         headers: { "content-type": "application/json", clientid: CLIENT_ID },
         body: JSON.stringify({ refreshToken }),
+        signal: AbortSignal.timeout(20_000),
       });
-      if (!res.ok) return false;
+      // Only the API saying the refresh token is no good ends the session.
+      if (res.status === 401 || res.status === 403) return "expired";
+      if (!res.ok) return "unreachable";
       const json = await res.json();
       session.set(json.data);
-      return true;
+      return "ok";
     } catch {
-      return false;
+      return "unreachable";
     }
   }).finally(() => {
     refreshing = null;
   });
   return refreshing;
+}
+
+function withTimeout(signal: AbortSignal | undefined, ms: number | undefined): AbortSignal | undefined {
+  if (!ms) return signal;
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+// A 401 on a signed-in request: rotate the refresh token, or end the session if the API refuses it
+// (or there is none, e.g. another tab signed out). A network failure keeps the session.
+async function handleUnauthorized(usedToken: string | null): Promise<void> {
+  if (!usedToken && !session.token) return;
+  const result = session.refreshToken ? await refreshSession(usedToken) : "expired";
+  if (result === "ok") return;
+  if (result === "unreachable") throw new ApiError(0, "NETWORK", NETWORK_MESSAGE);
+  session.set(null);
+  onSessionExpired();
 }
 
 async function raw(
@@ -175,17 +222,16 @@ async function raw(
       method,
       headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-      signal: opts.signal,
+      signal: withTimeout(opts.signal, opts.timeoutMs),
     });
   } catch (err) {
-    if ((err as Error).name === "AbortError") throw err;
-    throw new ApiError(0, "NETWORK", "The server didn't respond. Check the connection and try again.");
+    if ((err as Error).name === "AbortError" && opts.signal?.aborted) throw err;
+    throw new ApiError(0, "NETWORK", NETWORK_MESSAGE);
   }
 
-  if (res.status === 401 && useAuth && !retried && session.refreshToken) {
-    if (await refreshSession(usedToken)) return raw(method, path, opts, true);
-    session.set(null);
-    onSessionExpired();
+  if (res.status === 401 && useAuth && !retried) await handleUnauthorized(usedToken);
+  if (res.status === 401 && useAuth && !retried && session.token && session.token !== usedToken) {
+    return raw(method, path, opts, true);
   }
 
   const json = await res.json().catch(() => null);
@@ -215,12 +261,11 @@ async function download(path: string, query?: Query, retried = false): Promise<s
   try {
     res = await fetch(buildUrl(path, query), { headers });
   } catch {
-    throw new ApiError(0, "NETWORK", "The server didn't respond. Check the connection and try again.");
+    throw new ApiError(0, "NETWORK", NETWORK_MESSAGE);
   }
-  if (res.status === 401 && !retried && session.refreshToken) {
-    if (await refreshSession(usedToken)) return download(path, query, true);
-    session.set(null);
-    onSessionExpired();
+  if (res.status === 401 && !retried) await handleUnauthorized(usedToken);
+  if (res.status === 401 && !retried && session.token && session.token !== usedToken) {
+    return download(path, query, true);
   }
   if (!res.ok) {
     const json = await res.json().catch(() => null);
@@ -255,7 +300,7 @@ export const api = {
   post: async <T>(
     path: string,
     body?: unknown,
-    opts?: { auth?: boolean; headers?: Record<string, string>; bearer?: string | null },
+    opts?: { auth?: boolean; headers?: Record<string, string>; bearer?: string | null; timeoutMs?: number },
   ) => (await raw("POST", path, { body: body ?? {}, ...opts })).data as T,
   // Like post, but also returns the server's message (shown to the user after sign-up, reset…).
   postWithMessage: async <T>(path: string, body: unknown) => {

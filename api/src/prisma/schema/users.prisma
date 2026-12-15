@@ -20,6 +20,8 @@ model User {
   roleId          String     @map("role_id") @db.Uuid
   status          UserStatus @default(ACTIVE)
   lastLoginAt     DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  // Access tokens issued before this are refused, so a password change or reset signs out every device.
+  passwordChangedAt DateTime? @map("password_changed_at") @db.Timestamptz(3)
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
   // Soft delete: rows are never hard-deleted.

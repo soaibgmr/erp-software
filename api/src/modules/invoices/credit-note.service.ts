@@ -15,8 +15,8 @@ import type { ICreditNoteService, IInvoiceService } from "./interfaces/iinvoice.
 import {
   balanceDue,
   creditLineAmounts,
+  creditTotal,
   deriveStatus,
-  roundToRupee,
   stockQuantityOf,
   stockUnitCostOf,
 } from "./invoice.rules";
@@ -75,7 +75,7 @@ export class CreditNoteService implements ICreditNoteService {
 
       const sum = (k: "taxablePaise" | "cgstPaise" | "sgstPaise" | "igstPaise" | "totalPaise") =>
         parts.reduce((s, p) => s + p.amounts[k], 0);
-      const { totalPaise, roundOffPaise } = roundToRupee(sum("totalPaise"));
+      const { totalPaise, roundOffPaise } = creditTotal(sum("totalPaise"), inv, [...lines.values()], parts);
       if (totalPaise <= 0) throw badRequest("Nothing to credit");
 
       const { number } = await this.sequences.next(tx, branchId, "CREDIT_NOTE");

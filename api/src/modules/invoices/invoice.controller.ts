@@ -59,6 +59,15 @@ export class InvoiceController {
     sendSuccess(res, invoice, { message: `Invoice ${invoice.number} cancelled` });
   };
 
+  setVehicleNumber = async (_req: Request, res: Response) => {
+    const invoice = await this.invoices.setVehicleNumber(
+      res.locals.auth,
+      res.locals.params.id,
+      res.locals.body.vehicleNumber ?? null,
+    );
+    sendSuccess(res, invoice, { message: `Vehicle number saved on ${invoice.number}` });
+  };
+
   createOpeningBalance = async (_req: Request, res: Response) => {
     const invoice = await this.openingBalances.create(res.locals.auth, res.locals.branchId, res.locals.body);
     sendCreated(res, invoice, openingBalanceMessage(invoice));

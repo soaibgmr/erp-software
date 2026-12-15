@@ -23,9 +23,36 @@ export const tooManyAttempts = (resetAt: Date | null, now = Date.now()) => {
 export const ACCOUNT_LOCK = { maxFailures: 8, windowMs: 15 * 60_000 } as const;
 
 /** Throws 429 while the account key is locked. */
-export async function assertNotLocked(limiter: IAttemptLimiter, key: string): Promise<void> {
+export async function assertNotLocked(
+  limiter: IAttemptLimiter,
+  key: string,
+  maxFailures: number = ACCOUNT_LOCK.maxFailures,
+): Promise<void> {
   const { count, resetAt } = await limiter.count(key);
-  if (count >= ACCOUNT_LOCK.maxFailures) throw tooManyAttempts(resetAt);
+  if (count >= maxFailures) throw tooManyAttempts(resetAt);
+}
+
+// Sign-in lockout. Counting failures per account alone would let anyone who knows a cashier's mobile
+// number lock them out all day with a few wrong passwords. So the tight lock is per account *and* IP
+// (it only stops the guesser), and a much higher per-account limit still stops guessing spread across
+// many IPs.
+export const SPREAD_LOCK_MAX_FAILURES = 50;
+
+export function signInLock(limiter: IAttemptLimiter, prefix: string, identifier: string, ip: string | undefined) {
+  const account = `${prefix}:${identifier.trim().toLowerCase()}`;
+  const keys = { pair: `${account}@${ip ?? "unknown"}`, account };
+  return {
+    assert: async () => {
+      await assertNotLocked(limiter, keys.pair);
+      await assertNotLocked(limiter, keys.account, SPREAD_LOCK_MAX_FAILURES);
+    },
+    fail: async () => {
+      await limiter.hit(keys.pair, ACCOUNT_LOCK.windowMs);
+      await limiter.hit(keys.account, ACCOUNT_LOCK.windowMs);
+    },
+    // Only the guesser's own lock is cleared, so a correct sign-in can't be used to reset the spread count.
+    succeed: () => limiter.reset(keys.pair),
+  };
 }
 
 @injectable()

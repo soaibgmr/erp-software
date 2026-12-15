@@ -67,6 +67,10 @@ export class PaymentService implements IPaymentService {
       const inv = await this.invoices.lockInvoice(tx, payment.invoiceId);
       if (!inv) throw notFound("Invoice not found");
       if (inv.status === "CANCELLED") throw conflict(`${inv.number} is cancelled; its payments were already refunded`);
+      // After a refund (credit note) the receipt's money has already gone back; reversing it too
+      // would refund twice and turn the refund into dues.
+      if (inv.paidTotal - payment.amountPaise < 0)
+        throw conflict(`${inv.number}: this payment was already refunded by a credit note, so it can't be reversed`);
 
       // The unique reverses_payment_id makes a concurrent second reversal fail.
       await this.invoices.createPayment(tx, {

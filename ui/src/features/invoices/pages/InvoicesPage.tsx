@@ -120,6 +120,7 @@ export function InvoicesPage() {
             {i.customerName
               ? `${i.customerName}${i.customerMobile ? ` · ${formatMobile(i.customerMobile)}` : ""}`
               : "Walk-in customer"}
+            {i.vehicleNumber && ` · ${i.vehicleNumber}`}
           </p>
         </div>
       ),
@@ -200,7 +201,7 @@ export function InvoicesPage() {
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate" />
               <Input
                 aria-label="Search invoices"
-                placeholder="Search invoice no., customer or mobile"
+                placeholder="Search invoice no., customer, mobile or vehicle no."
                 className="pl-9"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}

@@ -89,6 +89,12 @@ describe("CSV", () => {
     expect(parseCsv(toCsv(rows))).toEqual(rows);
   });
 
+  it("defuses spreadsheet formulas in text but keeps negative amounts", () => {
+    expect(toCsv([['=HYPERLINK("http://x","y")', "-120.50", "+91 98470", "@SUM(A1)", "-", "Brake pad"]])).toBe(
+      `"'=HYPERLINK(""http://x"",""y"")",-120.50,'+91 98470,'@SUM(A1),'-,Brake pad`,
+    );
+  });
+
   it("import rows: blanks take defaults, commas in numbers are fine", () => {
     const row = itemImportRowSchema.parse({
       sku: "x-1",

@@ -1,7 +1,12 @@
 import "reflect-metadata";
 import { describe, expect, it } from "vitest";
 import bcrypt from "bcryptjs";
-import { defaultSettings, placeOfSupplyFor, type SettingsGroup } from "@erp-software/shared";
+import {
+  defaultSettings,
+  invoiceCreateSchema as createInvoiceSchema,
+  placeOfSupplyFor,
+  type SettingsGroup,
+} from "@erp-software/shared";
 import { HttpError } from "../common/http-error";
 import type { Db } from "../common/prisma-types";
 import type { IUnitOfWork } from "../common/unit-of-work";
@@ -14,7 +19,8 @@ import type { ICartPricer, IInvoiceMailer, IInvoiceService } from "./invoices/in
 import { invoiceMail } from "./mail/mail.templates";
 import { InvoicePostingService } from "./invoices/invoice-posting.service";
 import { InvoiceService } from "./invoices/invoice.service";
-import { creditLineAmounts, deriveStatus, roundToRupee } from "./invoices/invoice.rules";
+import { creditLineAmounts, creditTotal, deriveStatus, roundToRupee } from "./invoices/invoice.rules";
+import { PaymentService } from "./invoices/payment.service";
 import type {
   CreateInvoiceData,
   CreditableLine,
@@ -86,6 +92,26 @@ describe("invoice rules", () => {
   it("rounds credit notes to the rupee", () => {
     expect(roundToRupee(61_360)).toEqual({ totalPaise: 61_400, roundOffPaise: 40 });
     expect(roundToRupee(61_340)).toEqual({ totalPaise: 61_300, roundOffPaise: -40 });
+  });
+
+  it("never credits more than the bill, and credits exactly the rest when the return closes it out", () => {
+    // ₹101 bill of two ₹50.50 lines: rounding each return separately would credit ₹51 + ₹51.
+    const lines = [
+      { id: "a", quantity: 1000, returned: 0 },
+      { id: "b", quantity: 1000, returned: 0 },
+    ];
+    const first = creditTotal(5_050, { grandTotal: 10_100, creditedTotal: 0 }, lines, [
+      { line: { id: "a" }, qty: 1000 },
+    ]);
+    expect(first).toEqual({ totalPaise: 5_100, roundOffPaise: 50 });
+    const second = creditTotal(
+      5_050,
+      { grandTotal: 10_100, creditedTotal: 5_100 },
+      [{ ...lines[0], returned: 1000 }, lines[1]],
+      [{ line: { id: "b" }, qty: 1000 }],
+    );
+    expect(second).toEqual({ totalPaise: 5_000, roundOffPaise: -50 });
+    expect(first.totalPaise + second.totalPaise).toBe(10_100);
   });
 
   it("date filters use the business timezone", () => {
@@ -185,7 +211,15 @@ function priced(
   };
 }
 
-function posting(opts: { price: PricedCartResult; shift?: string | null; managerPassword?: string }) {
+function posting(opts: {
+  price: PricedCartResult;
+  shift?: string | null;
+  managerPassword?: string;
+  // Dues read under the customer lock inside the charge (default: what the quote saw).
+  lockedOutstandingPaise?: number;
+  // false = a manager closed the shift between the first check and the charge's transaction.
+  shiftStillOpen?: boolean;
+}) {
   const limiter = new FakeLimiter();
   const emailed: { invoiceId: string; to: string }[] = [];
   const mailer = stub<IInvoiceMailer>({
@@ -200,10 +234,12 @@ function posting(opts: { price: PricedCartResult; shift?: string | null; manager
   const invoices = stub<IInvoiceRepository>({
     create: async (_db, data) => {
       created.push(data);
-      return { id: `inv-${created.length}` };
+      return { id: data.id ?? `inv-${created.length}` };
     },
     createPayment: async () => ({ id: "p" }),
     addOutboxEvent: async () => {},
+    lockCustomerOutstanding: async () =>
+      opts.lockedOutstandingPaise ?? Math.round(Number(opts.price.customer?.outstanding ?? 0) * 100),
     findIdempotency: async (userId, key) => keys.get(`${userId}:${key}`) ?? null,
     saveIdempotency: async (_db, d) => {
       keys.set(`${d.userId}:${d.key}`, d);
@@ -217,7 +253,10 @@ function posting(opts: { price: PricedCartResult; shift?: string | null; manager
       moves.push(m);
     },
   });
-  const shifts = stub<IShiftService>({ findOpenId: async () => (opts.shift === undefined ? "shift-1" : opts.shift) });
+  const shifts = stub<IShiftService>({
+    findOpenId: async () => (opts.shift === undefined ? "shift-1" : opts.shift),
+    holdOpen: async () => opts.shiftStillOpen ?? true,
+  });
   const sequences = stub<IDocumentSequenceService>({
     next: async () => ({ number: "INV-26-00001", sequence: 1, financialYear: 2026 }),
   });
@@ -234,6 +273,7 @@ function posting(opts: { price: PricedCartResult; shift?: string | null; manager
       businessStatus: "ACTIVE",
       role: { id: ids.managerRole, key: "BRANCH_MANAGER", permissions: ["discount.override", "credit.override"] },
       branchIds: [ids.branchA],
+      passwordChangedAt: null,
     }),
   });
   const settings = stub<ISettingsService>({
@@ -338,6 +378,38 @@ describe("InvoicePostingService", () => {
       403,
     );
     expect(err.details).toEqual({ approvals: ["credit"] });
+  });
+
+  it("saves the optional vehicle number, a full registration in its standard form", async () => {
+    const { svc, created } = posting({ price: priced(118_000) });
+    const body = createInvoiceSchema.parse({ lines: [item], payments: cash(1180), vehicleNumber: "kl07cb4412" });
+    await svc.charge(counter, ids.branchA, body);
+    expect(created[0]!.vehicleNumber).toBe("KL 07 CB 4412");
+    const partial = posting({ price: priced(118_000) });
+    await partial.svc.charge(counter, ids.branchA, { lines: [item], payments: cash(1180), vehicleNumber: "4412" });
+    expect(partial.created[0]!.vehicleNumber).toBe("4412");
+    expect(createInvoiceSchema.safeParse({ lines: [item], vehicleNumber: "1234567890123456" }).success).toBe(false);
+  });
+
+  it("refuses to put a bill on a shift that was closed while charging", async () => {
+    const { svc, created } = posting({ price: priced(118_000), shiftStillOpen: false });
+    await expectHttp(svc.charge(counter, ids.branchA, { lines: [item], payments: cash(1180) }), 409);
+    expect(created).toHaveLength(0);
+  });
+
+  it("re-checks the dues limit under a lock, so two counters can't both sell past it", async () => {
+    // ₹800 owed when the cart was priced; ₹100 more on credit fits the ₹1,000 limit…
+    const ok = posting({ price: priced(10_000, { customer }) });
+    await ok.svc.charge(counter, ids.branchA, { customerId: customer.id, lines: [item], payments: [] });
+    expect(ok.created).toHaveLength(1);
+    // …but another counter's credit sale to the same customer landed meanwhile (₹950 owed now).
+    const raced = posting({ price: priced(10_000, { customer }), lockedOutstandingPaise: 95_000 });
+    const err = await expectHttp(
+      raced.svc.charge(counter, ids.branchA, { customerId: customer.id, lines: [item], payments: [] }),
+      403,
+    );
+    expect(err.details).toEqual({ approvals: ["credit"] });
+    expect(raced.created).toHaveLength(0);
   });
 
   it("emails the bill when the customer has an email, and not otherwise", async () => {
@@ -469,5 +541,94 @@ describe("InvoiceService.cancel", () => {
     );
     await expectHttp(svc.cancel(authFor("manager"), "inv-1", "wrong bill"), 409);
     expect(moves).toEqual([]);
+  });
+});
+
+describe("PaymentService.reverse", () => {
+  it("refuses to reverse a receipt whose money a credit note already refunded", async () => {
+    const created: unknown[] = [];
+    const uow: IUnitOfWork = { run: (work) => work({} as Db) };
+    const svc = new PaymentService(
+      uow,
+      stub<IInvoiceRepository>({
+        findPayment: async () =>
+          ({
+            id: "pay-1",
+            invoiceId: "inv-1",
+            branchId: ids.branchA,
+            kind: null,
+            reversed: false,
+            mode: "CASH",
+            amountPaise: 100_000,
+          }) as never,
+        lockInvoice: async () => ({
+          id: "inv-1",
+          number: "INV-26-00001",
+          branchId: ids.branchA,
+          customerId: null,
+          status: "PAID" as never,
+          grandTotal: 100_000,
+          paidTotal: 0, // ₹1000 paid, then ₹1000 refunded by a full credit note
+          creditedTotal: 100_000,
+          supplyType: "INTRA_STATE",
+        }),
+        createPayment: async (_db, row) => {
+          created.push(row);
+          return { id: "x" } as never;
+        },
+      }),
+      stub<IInvoiceService>({}),
+      stub<IShiftService>({ findOpenId: async () => "shift-1" }),
+      new FakeAudit(),
+    );
+    await expectHttp(svc.reverse(authFor("manager"), "pay-1", "mistake"), 409);
+    expect(created).toEqual([]);
+  });
+});
+
+describe("InvoiceService.setVehicleNumber", () => {
+  const detail = (status: string, kind = "SALE") =>
+    ({
+      id: "inv-1",
+      number: "INV-26-00001",
+      status,
+      kind,
+      vehicleNumber: null,
+      branch: { id: ids.branchA },
+    }) as unknown as InvoiceDetailDto;
+
+  function service(status: string, kind?: string) {
+    const saved: (string | null)[] = [];
+    const audit = new FakeAudit();
+    const svc = new InvoiceService(
+      { run: (work) => work({} as Db) },
+      stub<IInvoiceRepository>({
+        findDetail: async () => detail(status, kind),
+        setVehicleNumber: async (_id, v) => {
+          saved.push(v);
+        },
+      }),
+      stub<IStockService>({}),
+      stub<IShiftService>({}),
+      stub({}),
+      stub({}),
+      audit,
+    );
+    return { svc, saved, audit };
+  }
+
+  it("corrects it after billing, audited", async () => {
+    const { svc, saved, audit } = service("PAID");
+    await svc.setVehicleNumber(authFor("counter"), "inv-1", "KL 07 CB 4412");
+    expect(saved).toEqual(["KL 07 CB 4412"]);
+    expect(audit.entries.at(-1)).toMatchObject({ action: "invoice.vehicle.update" });
+  });
+
+  it("not on a cancelled bill or old dues", async () => {
+    await expectHttp(service("CANCELLED").svc.setVehicleNumber(authFor("counter"), "inv-1", "4412"), 409);
+    await expectHttp(
+      service("UNPAID", "OPENING_BALANCE").svc.setVehicleNumber(authFor("counter"), "inv-1", "4412"),
+      409,
+    );
   });
 });

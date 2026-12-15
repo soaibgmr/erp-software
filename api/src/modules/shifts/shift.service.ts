@@ -4,6 +4,8 @@ import { TYPES } from "../../config/ioc.types";
 import { canAccessBranch, hasPermission, type AuthContext } from "../../common/auth-context";
 import { conflict, forbidden, notFound } from "../../common/http-error";
 import type { Paginated } from "../../common/pagination";
+import type { Db } from "../../common/prisma-types";
+import type { IUnitOfWork } from "../../common/unit-of-work";
 import type { IAuditService } from "../audit/interfaces/iaudit.service";
 import type { IShiftRepository } from "./interfaces/ishift.repository";
 import type { IShiftService } from "./interfaces/ishift.service";
@@ -26,7 +28,12 @@ export class ShiftService implements IShiftService {
   constructor(
     @inject(TYPES.ShiftRepository) private readonly shifts: IShiftRepository,
     @inject(TYPES.AuditService) private readonly audit: IAuditService,
+    @inject(TYPES.UnitOfWork) private readonly uow: IUnitOfWork,
   ) {}
+
+  holdOpen(db: Db, shiftId: string): Promise<boolean> {
+    return this.shifts.lock(db, shiftId, "share");
+  }
 
   async current(auth: AuthContext, branchId: string): Promise<ShiftReportDto | null> {
     const shift = await this.shifts.findOpen(branchId, auth.userId);
@@ -40,12 +47,19 @@ export class ShiftService implements IShiftService {
   async open(auth: AuthContext, branchId: string, input: OpenShiftDto): Promise<ShiftReportDto> {
     if (await this.shifts.findOpen(branchId, auth.userId))
       throw conflict("You already have an open shift in this branch");
-    const shift = await this.shifts.create({
-      branchId,
-      userId: auth.userId,
-      counter: input.counter,
-      openingCash: input.openingCash.toFixed(2),
-    });
+    // A double click can get past the check above; the one-open-shift index stops the second insert.
+    const shift = await this.shifts
+      .create({
+        branchId,
+        userId: auth.userId,
+        counter: input.counter,
+        openingCash: input.openingCash.toFixed(2),
+      })
+      .catch((err: unknown) => {
+        if ((err as { code?: string }).code === "P2002")
+          throw conflict("You already have an open shift in this branch");
+        throw err;
+      });
     await this.audit.record(auth, {
       action: "shift.open",
       entity: "Shift",
@@ -64,11 +78,17 @@ export class ShiftService implements IShiftService {
       throw forbidden("You can only close your own shift");
     if (shift.status !== "OPEN") throw conflict("This shift is already closed");
 
-    const report = await this.buildReport(shift);
-    const expected = Object.fromEntries(report.methods.map((m) => [m.mode, m.expected]));
     const counted = Object.fromEntries(PAYMENT_METHODS.map((m) => [m, (input.counted[m] ?? 0).toFixed(2)]));
-    if (!(await this.shifts.close(id, { counted, expected, note: input.note ?? null })))
-      throw conflict("This shift is already closed");
+    // Counted under a lock: bills being charged on this shift finish first, and none can be added
+    // after the expected cash is worked out.
+    const expected = await this.uow.run(async (tx) => {
+      if (!(await this.shifts.lock(tx, id, "update"))) throw conflict("This shift is already closed");
+      const report = await this.buildReport(shift, tx);
+      const exp = Object.fromEntries(report.methods.map((m) => [m.mode, m.expected]));
+      if (!(await this.shifts.close(id, { counted, expected: exp, note: input.note ?? null }, tx)))
+        throw conflict("This shift is already closed");
+      return exp;
+    });
 
     const variance = Object.fromEntries(
       PAYMENT_METHODS.map((m) => [m, rupees(toPaise(counted[m]!) - toPaise(expected[m] ?? "0"))]),
@@ -98,11 +118,10 @@ export class ShiftService implements IShiftService {
     return { ...page, data: rows.map(toDto) };
   }
 
-  private async buildReport(shift: ShiftRow): Promise<ShiftReportDto> {
-    const [payments, stats] = await Promise.all([
-      this.shifts.paymentTotals(shift.id),
-      this.shifts.invoiceStats(shift.id),
-    ]);
+  private async buildReport(shift: ShiftRow, db?: Db): Promise<ShiftReportDto> {
+    // One query at a time on a transaction client.
+    const payments = await this.shifts.paymentTotals(shift.id, db);
+    const stats = await this.shifts.invoiceStats(shift.id, db);
     const methods: ShiftMethodLine[] = PAYMENT_METHODS.map((mode: PaymentMethod) => {
       const taken = payments.find((p) => p.mode === mode)?.amountPaise ?? 0;
       const expected = taken + (mode === "CASH" ? toPaise(shift.openingCash) : 0);
