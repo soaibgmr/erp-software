@@ -14,6 +14,8 @@ import { useInvoicePrint } from "@/features/invoices/api";
 import { useSettings } from "@/features/settings/api";
 import type { InvoicePrint } from "@/lib/types";
 import { cn, formatDate, formatDateTime } from "@/lib/utils";
+import { UpiQr } from "@/components/common/UpiQr";
+import { EdocPrintBlock } from "./EdocPrintBlock";
 import { BoxLabel, DocumentFooter, DocumentHeader, PrintShell, SignatureRow, Watermark } from "./PrintShell";
 import { joinAddress, sellerGstin, isReceipt, type PaperSize } from "./print-utils";
 
@@ -102,6 +104,8 @@ function A4Invoice({ data, print }: { data: InvoicePrint; print: PrintSettings }
         </div>
       </section>
 
+      <EdocPrintBlock edoc={inv.edoc} />
+
       {/* Lines */}
       <table className="mt-6 w-full border-collapse text-helper">
         <thead>
@@ -123,6 +127,12 @@ function A4Invoice({ data, print }: { data: InvoicePrint; print: PrintSettings }
               <Td>
                 <p className="font-medium text-ink">{l.description}</p>
                 {l.sku && <p className="font-mono text-overline text-slate">{l.sku}</p>}
+                {l.serials?.length ? (
+                  <p className="text-overline text-slate">
+                    S/N <span className="font-mono">{l.serials.map((s) => s.serial).join(", ")}</span>
+                    {l.serials[0]!.warrantyUntil && ` · Warranty till ${formatDate(l.serials[0]!.warrantyUntil)}`}
+                  </p>
+                ) : null}
               </Td>
               <Td>{l.hsnSac ?? "—"}</Td>
               <Td right>
@@ -217,6 +227,16 @@ function A4Invoice({ data, print }: { data: InvoicePrint; print: PrintSettings }
                 </p>
               )}
               {business.upiId && <p className="text-slate">UPI {business.upiId}</p>}
+              {Number(inv.balanceDue) > 0 && inv.status !== "CANCELLED" && (
+                <UpiQr
+                  className="mt-2"
+                  upiId={business.upiId}
+                  payeeName={name}
+                  amount={Number(inv.balanceDue)}
+                  note={inv.number}
+                  size={96}
+                />
+              )}
             </div>
           )}
         </div>
@@ -287,11 +307,19 @@ function ThermalReceipt({ data, footerText }: { data: InvoicePrint; footerText?:
       {inv.createdBy && <Row l="Cashier" r={inv.createdBy.name} />}
       {inv.customerName && <Row l={inv.customerName} r={inv.customerMobile ? formatMobile(inv.customerMobile) : ""} />}
       {inv.customerGstin && <Row l="GSTIN" r={inv.customerGstin} />}
+      {inv.edoc?.einvoiceStatus === "GENERATED" && inv.edoc.ackNo && <Row l="E-inv. ack" r={inv.edoc.ackNo} />}
+      {inv.edoc?.ewbNo && <Row l="E-way bill" r={inv.edoc.ewbNo} />}
       {inv.vehicleNumber && <Row l="Vehicle" r={inv.vehicleNumber} />}
       {rule}
       {inv.lines.map((l) => (
         <div key={l.id} className="mb-1">
           <p>{l.description}</p>
+          {l.serials?.map((s) => (
+            <p key={s.serial}>
+              {"  "}S/N {s.serial}
+              {s.warrantyUntil && ` · Wty till ${formatDate(s.warrantyUntil)}`}
+            </p>
+          ))}
           <Row
             l={`  ${formatQty(l.quantity)} × ${inr(l.rate)}${Number(l.discount) > 0 ? ` −${inr(l.discount)}` : ""}`}
             r={inr(l.total)}
@@ -320,6 +348,17 @@ function ThermalReceipt({ data, footerText }: { data: InvoicePrint; footerText?:
       ))}
       {change > 0 && <Row l="Change" r={inr(change)} />}
       {Number(inv.balanceDue) > 0 && <Row l={<b>Balance due</b>} r={<b>{inr(inv.balanceDue)}</b>} />}
+      {Number(inv.balanceDue) > 0 && inv.status !== "CANCELLED" && (
+        <div className="mt-2 flex justify-center">
+          <UpiQr
+            upiId={business.upiId}
+            payeeName={business.tradeName ?? business.legalName}
+            amount={Number(inv.balanceDue)}
+            note={inv.number}
+            size={110}
+          />
+        </div>
+      )}
       {rule}
       <p className="text-center">{footerText || "Thank you for your business."}</p>
     </article>

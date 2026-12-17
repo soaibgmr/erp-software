@@ -1,9 +1,20 @@
 enum CustomerType {
   RETAIL
+  MECHANIC
+  DEALER
   FLEET
   B2B
 
   @@map("customer_type")
+}
+
+enum PriceLevel {
+  RETAIL
+  MECHANIC
+  DEALER
+  WHOLESALE
+
+  @@map("price_level")
 }
 
 // Customers are shared across branches.
@@ -24,13 +35,18 @@ model Customer {
   gstin          String?      @db.VarChar(15)
   creditLimit    Decimal      @default(0) @map("credit_limit") @db.Decimal(12, 2)
   creditDays     Int          @default(0) @map("credit_days")
+  // Which item price the customer pays (RETAIL = the sale price).
+  priceLevel        PriceLevel @default(RETAIL) @map("price_level")
+  // Mechanics only: share of referred bills' value before GST.
+  commissionPercent Decimal    @default(0) @map("commission_percent") @db.Decimal(5, 2)
   notes          String?      @db.VarChar(500)
   createdById    String?      @map("created_by_id") @db.Uuid
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz(3)
 
-  invoices Invoice[]
+  invoices         Invoice[]
+  referredInvoices Invoice[] @relation("InvoiceReferredBy")
 
   business Business @relation(fields: [businessId], references: [id])
 

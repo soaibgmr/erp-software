@@ -4,14 +4,18 @@ import { Check, Plus, Printer, ShieldCheck, Trash2 } from "lucide-react";
 import {
   formatINR,
   formatQty,
+  cashNotesTotalPaise,
   PAYMENT_METHOD_LABELS,
   POS_PAYMENT_METHODS,
   type PaymentMethod,
 } from "@erp-software/shared";
+import { CashNotesCounter } from "./CashNotesCounter";
 import { useAuth } from "@/app/auth";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Field, Input, PasswordInput, Select, Textarea } from "@/components/ui/Field";
+import { UpiQr } from "@/components/common/UpiQr";
+import { useBusiness } from "@/features/settings/api";
 import { ConfirmDialog, Modal } from "@/components/ui/Modal";
 import { EmptyState, ErrorBanner, Skeleton } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
@@ -49,9 +53,12 @@ export function PaymentDialog({
   busy,
   onClose,
   onConfirm,
+  exchangePaise = 0,
 }: {
   open: boolean;
   totalPaise: number;
+  // Value of old parts taken back; already taken off totalPaise.
+  exchangePaise?: number;
   mode: PosMode;
   customer: CustomerCredit | null;
   vehicleNumber: string | null;
@@ -63,6 +70,11 @@ export function PaymentDialog({
 }) {
   return (
     <Modal open={open} onClose={onClose} title={`Collect ${formatINR(totalPaise / 100)}`} size="md">
+      {open && exchangePaise > 0 && (
+        <p className="mb-3 rounded-input bg-success-50 px-3 py-2 text-helper text-success">
+          Old part exchange of {formatINR(exchangePaise / 100, { exact: true })} is already taken off.
+        </p>
+      )}
       {open && (
         <PaymentForm
           totalPaise={totalPaise}
@@ -106,6 +118,11 @@ function PaymentForm({
     mode === "CREDIT" ? [] : [{ id: ++nextRowId, mode, amount: (totalPaise / 100).toFixed(2), reference: "" }],
   );
   const summary = summarisePayments(totalPaise, rows);
+  const { data: business } = useBusiness();
+  const shopName = business ? (business.tradeName ?? business.legalName) : "";
+  // A QR code for the UPI part of the payment, when the shop has a UPI ID.
+  const upiAmount = rows.filter((r) => r.mode === "UPI").reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const upiQr = business?.upiId && upiAmount > 0 ? { amount: Math.round(upiAmount * 100) / 100 } : null;
   const balance = summary.balancePaise;
   const overCredit =
     balance > 0 && customer ? balance > toPaise(customer.availableCredit) && !can("credit.override") : false;
@@ -205,6 +222,17 @@ function PaymentForm({
           </button>
         </div>
       ))}
+
+      {upiQr && (
+        <div className="flex items-center gap-4 rounded-card border border-border p-3">
+          <UpiQr upiId={business?.upiId} payeeName={shopName} amount={upiQr.amount} size={112} caption={false} />
+          <p className="text-helper text-slate">
+            Customer scans this with any UPI app to pay {formatINR(upiQr.amount, { exact: true })} to{" "}
+            <span className="font-medium text-ink">{business?.upiId}</span>. Check the payment on your phone, then type
+            the UPI ref no.
+          </p>
+        </div>
+      )}
 
       <Button
         variant="outline"
@@ -560,6 +588,10 @@ export function CloseShiftDialog({
   const close = useCloseShift();
   const toast = useToast();
   const [counted, setCounted] = useState<Record<string, string>>({});
+  const [byNotes, setByNotes] = useState(false);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const notesTotal =
+    cashNotesTotalPaise(Object.fromEntries(Object.entries(notes).map(([d, n]) => [d, Number(n || 0)]))) / 100;
   const [note, setNote] = useState("");
   const [result, setResult] = useState<ShiftReport | null>(null);
   const expected = (m: PaymentMethod) => shift.methods.find((x) => x.mode === m)?.expected ?? "0.00";
@@ -600,7 +632,16 @@ export function CloseShiftDialog({
           if (close.isPending) return;
           try {
             const body = {
-              counted: Object.fromEntries(COUNTED.map((m) => [m, Number(counted[m] || 0)])),
+              counted: Object.fromEntries(
+                COUNTED.map((m) => [m, m === "CASH" && byNotes ? notesTotal : Number(counted[m] || 0)]),
+              ),
+              ...(byNotes && {
+                cashNotes: Object.fromEntries(
+                  Object.entries(notes)
+                    .map(([d, n]) => [d, Number(n || 0)])
+                    .filter(([, n]) => n),
+                ),
+              }),
               note: note.trim() || null,
             };
             setResult(await close.mutateAsync({ id: shift.id, body }));
@@ -626,11 +667,26 @@ export function CloseShiftDialog({
                 align="right"
                 suffix="₹"
                 placeholder="0"
-                value={counted[m] ?? ""}
+                value={m === "CASH" && byNotes ? String(notesTotal) : (counted[m] ?? "")}
+                readOnly={m === "CASH" && byNotes}
                 onChange={(e) => setCounted((c) => ({ ...c, [m]: e.target.value }))}
               />
             </div>
           ))}
+        </div>
+        <div>
+          <button
+            type="button"
+            className="text-helper font-medium text-navy-600 hover:underline"
+            onClick={() => setByNotes((b) => !b)}
+          >
+            {byNotes ? "Type the cash total instead" : "Count cash by notes"}
+          </button>
+          {byNotes && (
+            <div className="mt-2">
+              <CashNotesCounter notes={notes} onChange={setNotes} />
+            </div>
+          )}
         </div>
         <Field label="Note">
           {(p) => <Textarea {...p} rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />}

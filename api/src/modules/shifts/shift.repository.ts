@@ -19,6 +19,7 @@ const select = {
   closedAt: true,
   closeNote: true,
   counted: true,
+  cashNotes: true,
 } satisfies Prisma.ShiftSelect;
 
 type Row = Prisma.ShiftGetPayload<{ select: typeof select }>;
@@ -28,6 +29,7 @@ const toRow = (r: Row, users: Awaited<ReturnType<typeof loadUserNames>>): ShiftR
   user: users.get(r.userId) ?? null,
   openingCash: r.openingCash.toFixed(2),
   counted: (r.counted as Record<string, string> | null) ?? null,
+  cashNotes: (r.cashNotes as Record<string, number> | null) ?? null,
 });
 
 @injectable()
@@ -62,7 +64,12 @@ export class ShiftRepository implements IShiftRepository {
 
   async close(
     id: string,
-    data: { counted: Record<string, string>; expected: Record<string, string>; note: string | null },
+    data: {
+      counted: Record<string, string>;
+      expected: Record<string, string>;
+      cashNotes: Record<string, number> | null;
+      note: string | null;
+    },
     db: Db = this.prisma,
   ) {
     const { count } = await db.shift.updateMany({
@@ -72,6 +79,7 @@ export class ShiftRepository implements IShiftRepository {
         closedAt: new Date(),
         counted: data.counted,
         expected: data.expected,
+        ...(data.cashNotes && { cashNotes: data.cashNotes }),
         closeNote: data.note,
       },
     });

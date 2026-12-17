@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { ChevronLeft, Clock, Keyboard, PauseCircle, Power, Printer, Smartphone } from "lucide-react";
+import { ChevronLeft, Clock, Keyboard, MessageCircle, PauseCircle, Power, Printer, Smartphone } from "lucide-react";
 import {
+  billMessage,
   cleanVehicleNumber,
   convertQuantity,
   formatINR,
@@ -15,19 +16,37 @@ import { Logo } from "@/app/AppShell";
 import { useHotkey } from "@/app/hotkeys";
 import { CountBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Kbd } from "@/components/ui/Kbd";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { ErrorBanner, Skeleton } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
-import { useCharge, useCurrentShift, useHeldCarts, useHoldCart, useQuote } from "@/features/invoices/api";
+import {
+  useCharge,
+  useCurrentShift,
+  useHeldCarts,
+  useHoldCart,
+  useQuote,
+  type ChargeBody,
+} from "@/features/invoices/api";
 import { useBranches, useBusiness, useSettings } from "@/features/settings/api";
 import { ApiError, api } from "@/lib/api-client";
 import { useDebounced } from "@/lib/hooks";
-import type { HeldCart, ItemSearchResult, Quote, ShiftReport } from "@/lib/types";
+import type { Customer, HeldCart, ItemSearchResult, Quote, ShiftReport } from "@/lib/types";
 import { invoicePrintPath, paramFor, printInBackground } from "@/lib/print";
-import { errorMessage } from "@/lib/utils";
+import { errorMessage, formatDate } from "@/lib/utils";
+import { openWhatsApp } from "@/lib/whatsapp";
 import type { SavedBill } from "./payment-summary";
-import { cartReducer, lineKey, loadCart, qtyOf, saveCart, toCartBody, type CartLine } from "./cart";
+import {
+  cartReducer,
+  exchangeTotalPaise,
+  lineKey,
+  loadCart,
+  missingSerials,
+  qtyOf,
+  saveCart,
+  toCartBody,
+  toChargeParts,
+  type CartLine,
+} from "./cart";
 import { CustomerStep } from "./CustomerStep";
 import { CartPanel } from "./CartPanel";
 import { MODES, type PosMode } from "./modes";
@@ -45,6 +64,9 @@ import { PhoneScannerDialog } from "./PhoneScannerDialog";
 import { ProductPane } from "./ProductPane";
 import { itemToLine } from "./item-to-line";
 import { ShortcutsDialog } from "./ShortcutsDialog";
+import { OfflineBillsBar } from "./OfflineBillsBar";
+import { findOfflineBarcode } from "./offline-store";
+import { useOfflineBills } from "./offline-sync";
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
@@ -73,7 +95,6 @@ export function PosPage() {
         shift={shift.data ?? null}
         onHeld={() => setHeldOpen(true)}
         onCloseShift={() => setClosing(true)}
-        onHelp={() => setHelpOpen(true)}
         onPhone={() => setPhoneOpen(true)}
         phone={scanner.session ? (scanner.phoneConnected ? "connected" : "waiting") : "off"}
       />
@@ -121,6 +142,7 @@ export function PosPage() {
             heldOpen={heldOpen}
             onHeldOpen={() => setHeldOpen(true)}
             onHeldClose={() => setHeldOpen(false)}
+            onHelp={() => setHelpOpen(true)}
             subscribeScans={scanner.subscribe}
           />
           <CloseShiftDialog
@@ -139,25 +161,17 @@ function PosHeader({
   shift,
   onHeld,
   onCloseShift,
-  onHelp,
   onPhone,
   phone,
 }: {
   shift: ShiftReport | null;
   onHeld: () => void;
   onCloseShift: () => void;
-  onHelp: () => void;
   onPhone: () => void;
   phone: "off" | "waiting" | "connected";
 }) {
   const { me } = useAuth();
   const held = useHeldCarts();
-  const hint = (key: string, label: string) => (
-    <span className="hidden items-center gap-1.5 xl:inline-flex">
-      <Kbd dark>{key}</Kbd>
-      <span className="text-helper text-white/70">{label}</span>
-    </span>
-  );
   const headerButton =
     "inline-flex h-8 items-center gap-1.5 rounded-input px-2.5 text-body font-medium text-white hover:bg-white/10";
 
@@ -181,13 +195,6 @@ function PosHeader({
             <Clock className="size-3.5" /> Shift opened {timeFmt.format(new Date(shift.openedAt))}
           </span>
         )}
-        {hint("F3", "Search")}
-        {hint("F4", "Exact cash")}
-        {hint("F8", "Hold")}
-        {hint("F12", "Charge")}
-        <button type="button" onClick={onHelp} className={headerButton} title="Keyboard shortcuts (F1)">
-          <Keyboard className="size-4" /> Shortcuts <Kbd dark>F1</Kbd>
-        </button>
         {shift && (
           <>
             <button
@@ -229,17 +236,21 @@ function PosScreen({
   heldOpen,
   onHeldOpen,
   onHeldClose,
+  onHelp,
   subscribeScans,
 }: {
   heldOpen: boolean;
   onHeldOpen: () => void;
   onHeldClose: () => void;
+  onHelp: () => void;
   subscribeScans: PhoneScanner["subscribe"];
 }) {
   const { branch, can } = useAuth();
   const branchId = branch?.id ?? "none";
+  const offline = useOfflineBills(branch?.id);
   const toast = useToast();
   const settings = useSettings().data;
+  const business = useBusiness();
   const [cart, dispatch] = useReducer(cartReducer, branchId, loadCart);
   const [chosenMode, setMode] = useState<PosMode | null>(null);
   const [paying, setPaying] = useState(false);
@@ -257,6 +268,7 @@ function PosScreen({
   // Keyboard line selection and the cart dialogs F9 / Shift+F9 / F10 open.
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [lineDiscountKey, setLineDiscountKey] = useState<string | null>(null);
+  const [serialsKey, setSerialsKey] = useState<string | null>(null);
   const [billDiscountOpen, setBillDiscountOpen] = useState(false);
   const [clearAsk, setClearAsk] = useState(false);
   const charge = useCharge();
@@ -308,6 +320,20 @@ function PosScreen({
   const body = useMemo(() => toCartBody(cart), [cart]);
   const debouncedBody = useDebounced(body, 400);
   const quote = useQuote(debouncedBody.lines.length ? debouncedBody : null);
+  // The server is the authority on rates (price levels, quantity prices): take its rates for these lines.
+  const quoted = quote.data && !quote.isPlaceholderData ? quote.data : null;
+  useEffect(() => {
+    if (!quoted) return;
+    dispatch({
+      type: "syncRates",
+      rates: quoted.lines.map((l) => ({
+        key: `${l.kind}:${l.itemId ?? l.labourServiceId}`,
+        quantity: Number(l.quantity),
+        unit: l.unit,
+        rate: Number(l.rate),
+      })),
+    });
+  }, [quoted]);
 
   const maxPct = settings?.pos.maxDiscountPercent ?? quote.data?.maxDiscountPercent ?? 100;
   const overLimit = totals.discountBasisPoints > Math.round(maxPct * 100) && !can("discount.override");
@@ -330,6 +356,11 @@ function PosScreen({
     try {
       add(itemToLine(await api.get<ItemSearchResult>(`/items/by-barcode/${encodeURIComponent(code)}`)));
     } catch (err) {
+      // No internet: items the POS has already shown are kept on this computer.
+      if (err instanceof ApiError && err.code === "NETWORK") {
+        const item = await findOfflineBarcode(branchId, code);
+        if (item) return add(itemToLine(item));
+      }
       const message = err instanceof ApiError && err.status === 404 ? `No item has barcode ${code}` : errorMessage(err);
       toast({ message, tone: "error" });
     }
@@ -383,6 +414,12 @@ function PosScreen({
       const { customerId, lines: heldLines, billDiscount } = held.cart;
       const q = await api.post<Quote>("/pos/quote", { customerId, lines: heldLines, billDiscount });
       const source = heldLines as { discount?: number }[];
+      const referrer = held.cart.referredById
+        ? await api
+            .get<Customer>(`/customers/${held.cart.referredById}`)
+            .then((c) => ({ id: c.id, name: c.name }))
+            .catch(() => null)
+        : null;
       const lines: CartLine[] = q.lines.map((l, i) => ({
         kind: l.kind,
         id: (l.itemId ?? l.labourServiceId)!,
@@ -406,6 +443,7 @@ function PosScreen({
         billDiscount: held.cart.billDiscount ?? null,
         heldCartId: held.id,
         vehicleNumber: held.cart.vehicleNumber ?? null,
+        referredBy: referrer,
       });
       onHeldClose();
       toast({ message: `Resumed ${held.label || held.customerName || "held cart"}` });
@@ -417,19 +455,42 @@ function PosScreen({
     }
   };
 
+  // No internet: the bill waits on this computer and is sent (with the same key) when the connection is back.
+  const queueOffline = async (chargeBody: ChargeBody) => {
+    const ok = await offline.queue({
+      key: cart.idempotencyKey,
+      branchId,
+      body: chargeBody,
+      customerName: cart.customer?.name ?? "Customer",
+      totalPaise: totals.totalPaise,
+      createdAt: new Date().toISOString(),
+    });
+    if (!ok) return false;
+    setPaying(false);
+    setPending(null);
+    dispatch({ type: "clear" });
+    toast({
+      message:
+        "No internet. The bill is saved on this computer and is sent by itself when the internet is back; it gets its number then.",
+    });
+    focusSearch();
+    return true;
+  };
+
   const submit = async (payments: PaymentRow[], override?: { identifier: string; password: string }) => {
+    const chargeBody: ChargeBody = {
+      ...body,
+      ...toChargeParts(cart),
+      payments,
+      vehicleNumber: cart.vehicleNumber.trim() || null,
+      referredById: cart.referredBy?.id ?? null,
+      expectedTotal: totals.totalPaise / 100,
+      heldCartId: cart.heldCartId ?? undefined,
+      override,
+    };
+    if (typeof navigator !== "undefined" && !navigator.onLine && (await queueOffline(chargeBody))) return;
     try {
-      const invoice = await charge.mutateAsync({
-        key: cart.idempotencyKey,
-        body: {
-          ...body,
-          payments,
-          vehicleNumber: cart.vehicleNumber.trim() || null,
-          expectedTotal: totals.totalPaise / 100,
-          heldCartId: cart.heldCartId ?? undefined,
-          override,
-        },
-      });
+      const invoice = await charge.mutateAsync({ key: cart.idempotencyKey, body: chargeBody });
       setPaying(false);
       setPending(null);
       dispatch({ type: "clear" });
@@ -461,6 +522,7 @@ function PosScreen({
       // No answer from the server: the bill may have been saved anyway. Charging again without
       // changing the cart is safe (same Idempotency-Key), but editing it first is not.
       if (err instanceof ApiError && err.code === "NETWORK") {
+        if (await queueOffline(chargeBody)) return;
         toast({
           message:
             "No answer from the server. The bill may already be saved: check Invoices, or press Charge again without changing the cart.",
@@ -479,12 +541,27 @@ function PosScreen({
       toast({ message: "Every line needs a quantity", tone: "error" });
       return;
     }
+    const noSerials = missingSerials(cart)[0];
+    if (noSerials) {
+      toast({ message: `Enter the serial number of each ${noSerials.name}`, tone: "error" });
+      setSerialsKey(lineKey(noSerials));
+      return;
+    }
+    if (exchangeTotalPaise(cart) > totals.totalPaise) {
+      toast({ message: "The old part exchange is more than the bill. Lower its value.", tone: "error" });
+      return;
+    }
     setPaying(true);
   };
 
   const holdCart = async (label: string) => {
     try {
-      await hold.mutateAsync({ ...body, label: label || null, vehicleNumber: cart.vehicleNumber.trim() || null });
+      await hold.mutateAsync({
+        ...body,
+        label: label || null,
+        vehicleNumber: cart.vehicleNumber.trim() || null,
+        referredById: cart.referredBy?.id ?? null,
+      });
       dispatch({ type: "clear" });
       setHolding(false);
       toast({ message: "Cart held" });
@@ -623,7 +700,8 @@ function PosScreen({
     <>
       <PaymentDialog
         open={paying}
-        totalPaise={totals.totalPaise}
+        totalPaise={totals.totalPaise - exchangeTotalPaise(cart)}
+        exchangePaise={exchangeTotalPaise(cart)}
         mode={mode}
         customer={cart.customer}
         vehicleNumber={cleanVehicleNumber(cart.vehicleNumber)}
@@ -689,6 +767,12 @@ function PosScreen({
   if (!cart.customer) {
     return (
       <main className="flex min-h-0 flex-1 flex-col bg-canvas">
+        <OfflineBillsBar
+          bills={offline.bills}
+          onSync={() => void offline.sync()}
+          onRetry={(b) => void offline.retry(b)}
+          onDiscard={(k) => void offline.discard(k)}
+        />
         <CustomerStep
           inputRef={customerInput}
           waitingItems={cart.lines.length}
@@ -702,57 +786,105 @@ function PosScreen({
   }
 
   return (
-    <main className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden">
-      <section className="flex min-h-[60vh] flex-col lg:min-h-0" aria-label="Products">
-        <ProductPane
-          ref={search}
-          inCart={inCart}
-          onAdd={add}
-          onScan={onScan}
-          onArrowDownEmpty={cart.lines.length ? toNavigation : undefined}
-        />
-      </section>
-      <div className="flex min-h-0 flex-col">
-        <CartPanel
-          cart={cart}
-          dispatch={dispatch}
-          totals={totals}
-          supplyType={supplyType}
-          approvalNote={approvalNote}
-          serverIssues={serverIssues}
-          mode={mode}
-          onMode={setMode}
-          onCharge={openPayment}
-          charging={charge.isPending}
-          selectedKey={selected}
-          onSelect={setSelectedKey}
-          lineDiscountKey={lineDiscountKey}
-          onLineDiscount={setLineDiscountKey}
-          billDiscountOpen={billDiscountOpen}
-          onBillDiscount={setBillDiscountOpen}
-        />
-        <div className="mt-2 flex justify-between gap-2">
-          <Button variant="ghost" size="sm" disabled={!cart.lines.length} onClick={() => setHolding(true)}>
-            Hold cart (F8)
-          </Button>
-          {lastBill && (
+    <>
+      <OfflineBillsBar
+        bills={offline.bills}
+        onSync={() => void offline.sync()}
+        onRetry={(b) => void offline.retry(b)}
+        onDiscard={(k) => void offline.discard(k)}
+      />
+      <main className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden">
+        <section className="flex min-h-[60vh] flex-col lg:min-h-0" aria-label="Products">
+          <ProductPane
+            ref={search}
+            inCart={inCart}
+            onAdd={add}
+            onScan={onScan}
+            onArrowDownEmpty={cart.lines.length ? toNavigation : undefined}
+          />
+        </section>
+        <div className="flex min-h-0 flex-col">
+          <CartPanel
+            cart={cart}
+            dispatch={dispatch}
+            totals={totals}
+            supplyType={supplyType}
+            approvalNote={approvalNote}
+            serverIssues={serverIssues}
+            mode={mode}
+            onMode={setMode}
+            onCharge={openPayment}
+            charging={charge.isPending}
+            selectedKey={selected}
+            onSelect={setSelectedKey}
+            lineDiscountKey={lineDiscountKey}
+            onLineDiscount={setLineDiscountKey}
+            billDiscountOpen={billDiscountOpen}
+            onBillDiscount={setBillDiscountOpen}
+            serialsKey={serialsKey}
+            onSerials={(key) => {
+              setSerialsKey(key);
+              if (!key) focusSearch();
+            }}
+          />
+          <div className="mt-2 flex flex-wrap justify-between gap-x-2">
+            <Button variant="ghost" size="sm" disabled={!cart.lines.length} onClick={() => setHolding(true)}>
+              Hold cart (F8)
+            </Button>
+            {lastBill && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Printer className="size-4" />}
+                onClick={() => printBill(lastBill)}
+                title={`Print ${lastBill.invoice.number} again (Ctrl+P)`}
+              >
+                Reprint {lastBill.invoice.number}
+              </Button>
+            )}
+            {lastBill?.invoice.customerMobile && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<MessageCircle className="size-4" />}
+                title={`Send ${lastBill.invoice.number} to the customer on WhatsApp`}
+                onClick={() => {
+                  const inv = lastBill.invoice;
+                  openWhatsApp(
+                    inv.customerMobile,
+                    billMessage({
+                      shopName: business.data ? (business.data.tradeName ?? business.data.legalName) : inv.branch.name,
+                      customerName: inv.customerName,
+                      number: inv.number,
+                      date: formatDate(inv.invoiceDate),
+                      total: Number(inv.grandTotal),
+                      balanceDue: Number(inv.balanceDue),
+                      dueDate: inv.dueDate ? formatDate(inv.dueDate) : null,
+                      upiId: business.data?.upiId,
+                    }),
+                  );
+                }}
+              >
+                WhatsApp
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
-              icon={<Printer className="size-4" />}
-              onClick={() => printBill(lastBill)}
-              title={`Print ${lastBill.invoice.number} again (Ctrl+P)`}
+              icon={<Keyboard className="size-4" />}
+              onClick={onHelp}
+              title="Keyboard shortcuts (F1)"
             >
-              Reprint {lastBill.invoice.number}
+              Shortcuts (F1)
             </Button>
-          )}
-          <Button variant="ghost" size="sm" disabled={!cart.lines.length && !cart.customer} onClick={newBill}>
-            New bill (F10)
-          </Button>
+            <Button variant="ghost" size="sm" disabled={!cart.lines.length && !cart.customer} onClick={newBill}>
+              New bill (F10)
+            </Button>
+          </div>
         </div>
-      </div>
 
-      {dialogs}
-    </main>
+        {dialogs}
+      </main>
+    </>
   );
 }

@@ -20,6 +20,7 @@ const TABS: { to: string; label: string; permissions: Permission[]; end?: boolea
   { to: "/invoices", label: "Invoices", permissions: ["invoice.view", "invoice.create"], end: true },
   { to: "/invoices/credit-notes", label: "Credit notes", permissions: ["invoice.view", "invoice.create"] },
   { to: "/invoices/shifts", label: "Shifts", permissions: ["pos.use", "report.view"] },
+  { to: "/invoices/vehicle-history", label: "Vehicle history", permissions: ["invoice.view", "invoice.create"] },
 ];
 
 // Horizontal tabs under the Invoices page header.

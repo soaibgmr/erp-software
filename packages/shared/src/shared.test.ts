@@ -190,7 +190,12 @@ describe("roles and settings", () => {
     }
   });
   it("settings have defaults", () => {
-    expect(defaultSettings("tax")).toEqual({ defaultGstRate: 18, pricesIncludeTax: false, defaultLabourSac: "998714" });
+    expect(defaultSettings("tax")).toEqual({
+      defaultGstRate: 18,
+      pricesIncludeTax: false,
+      einvoiceEnabled: false,
+      defaultLabourSac: "998714",
+    });
     expect(defaultSettings("pos").maxDiscountPercent).toBe(5);
   });
 });

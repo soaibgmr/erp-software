@@ -19,6 +19,8 @@ model Shift {
   closedAt    DateTime?   @map("closed_at") @db.Timestamptz(3)
   // { CASH: "1200.00", UPI: "…" } as counted and as expected from the payments at close.
   counted     Json?
+  // { "500": 4, "100": 7, … }: notes and coins counted at close, when counted that way.
+  cashNotes   Json?       @map("cash_notes")
   expected    Json?
   closeNote   String?     @map("close_note") @db.VarChar(300)
   createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -117,6 +119,9 @@ model Invoice {
   notes                String?       @db.VarChar(300)
   // Optional: full registration ("KL 07 CB 4412") or just its last digits, as the cashier typed it.
   vehicleNumber        String?       @map("vehicle_number") @db.VarChar(15)
+  // The mechanic who sent the customer, and their commission % at the time of the bill.
+  referredById              String?  @map("referred_by_id") @db.Uuid
+  referralCommissionPercent Decimal? @map("referral_commission_percent") @db.Decimal(5, 2)
   discountApprovedById String?       @map("discount_approved_by_id") @db.Uuid
   creditApprovedById   String?       @map("credit_approved_by_id") @db.Uuid
   createdById          String?       @map("created_by_id") @db.Uuid
@@ -129,13 +134,18 @@ model Invoice {
   branch      Branch        @relation(fields: [branchId], references: [id])
   shift       Shift?        @relation(fields: [shiftId], references: [id])
   customer    Customer?     @relation(fields: [customerId], references: [id])
+  referredBy  Customer?     @relation("InvoiceReferredBy", fields: [referredById], references: [id])
+  exchanges   InvoiceExchange[]
+  serials     ItemSerial[]
   lines       InvoiceLine[]
   payments    Payment[]
   creditNotes CreditNote[]
+  edoc        InvoiceEdoc?
 
   @@unique([branchId, number])
   @@index([branchId, invoiceDate])
   @@index([customerId])
+  @@index([referredById])
   @@index([vehicleNumber(ops: raw("gin_trgm_ops"))], type: Gin, map: "invoices_vehicle_number_trgm_idx")
   @@index([status])
   @@index([shiftId])
@@ -322,4 +332,42 @@ model PosScanEvent {
 
   @@index([sessionId, id])
   @@map("pos_scan_events")
+}
+
+enum EinvoiceStatus {
+  GENERATED
+  CANCELLED
+
+  @@map("einvoice_status")
+}
+
+// GST e-invoice (IRN) and e-way bill of one B2B bill. One row per invoice, made when either is
+// first saved. irn is null until an e-invoice is generated; transport details may exist without it.
+model InvoiceEdoc {
+  invoiceId        String          @id @map("invoice_id") @db.Uuid
+  provider         String?         @db.VarChar(20)
+  einvoiceStatus   EinvoiceStatus? @map("einvoice_status")
+  irn              String?         @unique @db.VarChar(64)
+  ackNo            String?         @map("ack_no") @db.VarChar(20)
+  ackDate          DateTime?       @map("ack_date") @db.Timestamptz(3)
+  signedQr         String?         @map("signed_qr")
+  irnCancelledAt   DateTime?       @map("irn_cancelled_at") @db.Timestamptz(3)
+  irnCancelReason  String?         @map("irn_cancel_reason") @db.VarChar(120)
+  transportMode    String?         @map("transport_mode") @db.VarChar(10)
+  distanceKm       Int?            @map("distance_km")
+  transporterId    String?         @map("transporter_id") @db.VarChar(15)
+  transporterName  String?         @map("transporter_name") @db.VarChar(100)
+  vehicleNumber    String?         @map("vehicle_number") @db.VarChar(20)
+  transportDocNo   String?         @map("transport_doc_no") @db.VarChar(15)
+  transportDocDate DateTime?       @map("transport_doc_date") @db.Date
+  ewbNo            String?         @map("ewb_no") @db.VarChar(20)
+  ewbDate          DateTime?       @map("ewb_date") @db.Timestamptz(3)
+  ewbValidUntil    DateTime?       @map("ewb_valid_until") @db.Timestamptz(3)
+  updatedById      String?         @map("updated_by_id") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_edocs")
 }

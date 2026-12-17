@@ -15,8 +15,13 @@ import type {
   SalesByCategoryRow,
   SalesByCustomerRow,
   SalesByDayRow,
+  PurchaseRegisterRow,
+  PurchaseTaxRow,
+  ReportGroupKey,
   SalesByItemRow,
   SalesInvoiceRow,
+  SalesProfitRow,
+  ReferralRow,
   ShiftReportRow,
   StockMovementRow,
   StockValuationRow,
@@ -136,9 +141,13 @@ export class ReportRepository implements IReportRepository {
           FROM invoices i
          WHERE ${inBranches(Prisma.sql`i.branch_id`, branchIds)} AND ${inPeriod(Prisma.sql`i.invoice_date`, p)}
         UNION ALL
-        SELECT p.received_at, CASE WHEN p.kind IS NULL THEN 'Receipt' WHEN p.kind = 'REFUND' THEN 'Refund' ELSE 'Receipt reversal' END,
-               i.number, COALESCE(i.customer_name, 'Walk-in'), p.mode, NULL,
-               GREATEST(p.amount, 0)::text, GREATEST(-p.amount, 0)::text
+        SELECT p.received_at,
+               CASE WHEN p.mode = 'EXCHANGE' THEN (CASE WHEN p.amount < 0 THEN 'Old part returned' ELSE 'Old part taken in' END)
+                    WHEN p.kind IS NULL THEN 'Receipt' WHEN p.kind = 'REFUND' THEN 'Refund' ELSE 'Receipt reversal' END,
+               i.number, COALESCE(i.customer_name, 'Walk-in'), p.mode,
+               (CASE WHEN p.mode = 'EXCHANGE' THEN ABS(p.amount)::text END),
+               (CASE WHEN p.mode = 'EXCHANGE' THEN 0 ELSE GREATEST(p.amount, 0) END)::text,
+               (CASE WHEN p.mode = 'EXCHANGE' THEN 0 ELSE GREATEST(-p.amount, 0) END)::text
           FROM payments p JOIN invoices i ON i.id = p.invoice_id
          WHERE ${inBranches(Prisma.sql`p.branch_id`, branchIds)} AND ${inPeriod(Prisma.sql`p.received_at`, p)}
         UNION ALL
@@ -155,11 +164,23 @@ export class ReportRepository implements IReportRepository {
              s.closed_at AS "closedAt", s.status::text AS status, s.opening_cash::text AS "openingCash", s.counted,
              (SELECT COUNT(*) FROM invoices i WHERE i.shift_id = s.id AND ${LIVE}) AS bills,
              (SELECT COALESCE(SUM(i.grand_total), 0) FROM invoices i WHERE i.shift_id = s.id AND ${LIVE})::text AS sales,
-             (SELECT COALESCE(SUM(pm.amount), 0) FROM payments pm WHERE pm.shift_id = s.id)::text AS "netPayments"
+             (SELECT COALESCE(SUM(pm.amount), 0) FROM payments pm WHERE pm.shift_id = s.id AND pm.mode <> 'EXCHANGE')::text AS "netPayments"
         FROM shifts s JOIN branches b ON b.id = s.branch_id
        WHERE ${inBranches(Prisma.sql`s.branch_id`, branchIds)} AND ${inPeriod(Prisma.sql`s.opened_at`, p)}
        ORDER BY s.opened_at`;
     return rows.map((r) => ({ ...r, bills: Number(r.bills) }));
+  }
+
+  referrals(branchIds: string[], p: Period) {
+    return this.prisma.$queryRaw<ReferralRow[]>`
+      SELECT i.id AS "invoiceId", i.number, i.invoice_date AS date, b.code AS "branchCode",
+             i.customer_name AS "customerName", m.id AS "mechanicId", m.name AS "mechanicName",
+             m.mobile AS "mechanicMobile", COALESCE(i.referral_commission_percent, 0)::text AS percent,
+             i.taxable_total::text AS taxable,
+             (SELECT COALESCE(SUM(cn.taxable_total), 0) FROM credit_notes cn WHERE cn.invoice_id = i.id)::text AS returned
+        FROM invoices i JOIN branches b ON b.id = i.branch_id JOIN customers m ON m.id = i.referred_by_id
+       WHERE ${inBranches(Prisma.sql`i.branch_id`, branchIds)} AND ${inPeriod(Prisma.sql`i.invoice_date`, p)} AND ${LIVE} AND ${SALES}
+       ORDER BY m.name, i.invoice_date`;
   }
 
   gstInvoiceRates(branchIds: string[], p: Period) {
@@ -227,9 +248,11 @@ export class ReportRepository implements IReportRepository {
   stockValuation(branchIds: string[]) {
     return this.prisma.$queryRaw<StockValuationRow[]>`
       SELECT i.id AS "itemId", i.sku, i.name, c.name AS category, i.unit::text AS unit,
-             SUM(bs.on_hand)::text AS "onHand", i.purchase_price::text AS "purchasePrice", i.sale_price::text AS "salePrice",
+             SUM(bs.on_hand)::text AS "onHand", ROUND(COALESCE(i.avg_cost, i.purchase_price), 2)::text AS "purchasePrice", i.sale_price::text AS "salePrice",
              (SELECT MAX(l.created_at) FROM stock_ledger l
-               WHERE l.item_id = i.id AND l.type = 'SALE' AND ${inBranches(Prisma.sql`l.branch_id`, branchIds)}) AS "lastSaleAt"
+               WHERE l.item_id = i.id AND l.type = 'SALE' AND ${inBranches(Prisma.sql`l.branch_id`, branchIds)}) AS "lastSaleAt",
+             (SELECT MAX(l.created_at) FROM stock_ledger l
+               WHERE l.item_id = i.id AND l.quantity > 0 AND ${inBranches(Prisma.sql`l.branch_id`, branchIds)}) AS "lastInAt"
         FROM branch_stock bs
         JOIN items i ON i.id = bs.item_id
         LEFT JOIN item_categories c ON c.id = i.category_id
@@ -272,5 +295,131 @@ export class ReportRepository implements IReportRepository {
       select: { legalName: true, gstin: true },
     });
     return b ?? { legalName: "ERP Software", gstin: null };
+  }
+
+  // ---------- Profit ----------
+
+  // Invoices dated in the period, net of everything returned against them (credit notes of any date).
+  // Cost = the cost recorded on each line at sale × quantity kept; labour has no cost.
+  async salesProfit(branchIds: string[], p: Period, groupBy: ReportGroupKey) {
+    const tz = p.timeZone;
+    const keys: Record<ReportGroupKey, [Prisma.Sql, Prisma.Sql, Prisma.Sql]> = {
+      invoice: [
+        Prisma.sql`i.id::text`,
+        Prisma.sql`MAX(i.number)`,
+        Prisma.sql`MAX(to_char((i.invoice_date AT TIME ZONE ${tz})::date, 'YYYY-MM-DD') || ' · ' || COALESCE(cu.name, i.customer_name, 'Walk-in'))`,
+      ],
+      day: [
+        Prisma.sql`to_char((i.invoice_date AT TIME ZONE ${tz})::date, 'YYYY-MM-DD')`,
+        Prisma.sql`to_char((i.invoice_date AT TIME ZONE ${tz})::date, 'YYYY-MM-DD')`,
+        Prisma.sql`COUNT(DISTINCT i.id)::text || ' bills'`,
+      ],
+      customer: [
+        Prisma.sql`COALESCE(i.customer_id::text, 'name:' || COALESCE(i.customer_name, 'Walk-in'))`,
+        Prisma.sql`MAX(COALESCE(cu.name, i.customer_name, 'Walk-in'))`,
+        Prisma.sql`MAX(COALESCE(cu.mobile, i.customer_mobile))`,
+      ],
+      item: [
+        Prisma.sql`COALESCE(l.item_id::text, l.labour_service_id::text, 'text:' || l.description)`,
+        Prisma.sql`MAX(l.description)`,
+        Prisma.sql`MAX(l.sku)`,
+      ],
+      category: [
+        Prisma.sql`CASE WHEN l.kind = 'LABOUR' THEN 'Labour' ELSE COALESCE(c.name, 'Uncategorised') END`,
+        Prisma.sql`MAX(CASE WHEN l.kind = 'LABOUR' THEN 'Labour' ELSE COALESCE(c.name, 'Uncategorised') END)`,
+        Prisma.sql`NULL`,
+      ],
+    };
+    const [key, label, detail] = keys[groupBy];
+    const rows = await this.prisma.$queryRaw<(Omit<SalesProfitRow, "noCost"> & { noCost: bigint })[]>`
+      SELECT ${key} AS key, ${label} AS label, ${detail} AS detail,
+             SUM(${inStockUnit("l", "(l.quantity - l.returned_qty)")})::text AS quantity,
+             SUM(l.taxable - COALESCE(cn.taxable, 0))::text AS sales,
+             ROUND(SUM(COALESCE(l.unit_cost, 0) * (l.quantity - l.returned_qty)), 2)::text AS cost,
+             COUNT(*) FILTER (WHERE l.kind = 'ITEM' AND l.unit_cost IS NULL AND l.quantity > l.returned_qty) AS "noCost"
+        FROM invoice_lines l
+        JOIN invoices i ON i.id = l.invoice_id
+        LEFT JOIN customers cu ON cu.id = i.customer_id
+        LEFT JOIN items it ON it.id = l.item_id
+        LEFT JOIN item_categories c ON c.id = it.category_id
+        LEFT JOIN LATERAL (SELECT SUM(n.taxable) AS taxable FROM credit_note_lines n WHERE n.invoice_line_id = l.id) cn ON true
+       WHERE ${inBranches(Prisma.sql`i.branch_id`, branchIds)} AND ${inPeriod(Prisma.sql`i.invoice_date`, p)} AND ${LIVE} AND ${SALES}
+       GROUP BY 1
+       ORDER BY ${groupBy === "invoice" || groupBy === "day" ? Prisma.sql`MIN(i.invoice_date)` : Prisma.sql`SUM(l.taxable - COALESCE(cn.taxable, 0)) DESC`}`;
+    return rows.map((r) => ({ ...r, noCost: Number(r.noCost) }));
+  }
+
+  // ---------- Purchases ----------
+
+  // Posted supplier bills (not drafts, not cancelled, not old dues) dated in the period.
+  async purchaseRegister(branchIds: string[], p: Period, groupBy: "bill" | "day" | "supplier" | "item", supplierId?: string) {
+    const where = Prisma.sql`${inBranches(Prisma.sql`b.branch_id`, branchIds)} AND b.kind = 'BILL'
+      AND b.status NOT IN ('DRAFT', 'CANCELLED') AND b.bill_date BETWEEN ${p.fromDay}::date AND ${p.toDay}::date
+      ${supplierId ? Prisma.sql`AND b.supplier_id = ${supplierId}::uuid` : Prisma.empty}`;
+    type Raw = Omit<PurchaseRegisterRow, "bills"> & { bills: bigint };
+    let rows: Raw[];
+    if (groupBy === "item") {
+      rows = await this.prisma.$queryRaw<Raw[]>`
+        SELECT l.item_id::text AS key, MAX(l.name) AS label, MAX(l.sku) AS detail, NULL AS "supplierGstin",
+               COUNT(DISTINCT b.id) AS bills, SUM(l.stock_qty)::text AS quantity,
+               SUM(l.taxable)::text AS taxable, SUM(l.cgst)::text AS cgst, SUM(l.sgst)::text AS sgst,
+               SUM(l.igst)::text AS igst, SUM(l.total)::text AS total, NULL AS paid, NULL AS balance
+          FROM purchase_bill_lines l JOIN purchase_bills b ON b.id = l.bill_id
+         WHERE ${where}
+         GROUP BY l.item_id ORDER BY SUM(l.taxable) DESC`;
+    } else {
+      const keys = {
+        bill: [Prisma.sql`b.id::text`, Prisma.sql`MAX(b.number)`, Prisma.sql`MAX(to_char(b.bill_date, 'YYYY-MM-DD') || ' · ' || b.supplier_name || ' · ' || b.supplier_bill_no)`, Prisma.sql`MAX(b.supplier_gstin)`, Prisma.sql`MIN(b.bill_date), MAX(b.number)`],
+        day: [Prisma.sql`to_char(b.bill_date, 'YYYY-MM-DD')`, Prisma.sql`to_char(b.bill_date, 'YYYY-MM-DD')`, Prisma.sql`NULL`, Prisma.sql`NULL`, Prisma.sql`1`],
+        supplier: [Prisma.sql`b.supplier_id::text`, Prisma.sql`MAX(b.supplier_name)`, Prisma.sql`NULL`, Prisma.sql`MAX(b.supplier_gstin)`, Prisma.sql`SUM(b.grand_total) DESC`],
+      }[groupBy];
+      const [key, label, detail, gstin, order] = keys;
+      rows = await this.prisma.$queryRaw<Raw[]>`
+        SELECT ${key} AS key, ${label} AS label, ${detail} AS detail, ${gstin} AS "supplierGstin",
+               COUNT(*) AS bills, NULL AS quantity,
+               SUM(b.taxable_total)::text AS taxable, SUM(b.cgst_total)::text AS cgst, SUM(b.sgst_total)::text AS sgst,
+               SUM(b.igst_total)::text AS igst, SUM(b.grand_total)::text AS total, SUM(b.paid_total)::text AS paid,
+               SUM(b.grand_total - b.paid_total - b.debited_total)::text AS balance
+          FROM purchase_bills b
+         WHERE ${where}
+         GROUP BY 1 ORDER BY ${order}`;
+    }
+    return rows.map((r) => ({ ...r, bills: Number(r.bills) }));
+  }
+
+  // Supplier bills still due today, with the supplier's mobile, for the ageing table.
+  openPurchaseBills(branchIds: string[]) {
+    return this.prisma.$queryRaw<OpenDocumentRow[]>`
+      SELECT b.supplier_id AS "partyId", COALESCE(s.name, b.supplier_name) AS party, s.mobile,
+             to_char(b.due_date, 'YYYY-MM-DD') AS "dueDate",
+             (b.grand_total - b.paid_total - b.debited_total)::text AS owed
+        FROM purchase_bills b LEFT JOIN suppliers s ON s.id = b.supplier_id
+       WHERE ${inBranches(Prisma.sql`b.branch_id`, branchIds)} AND b.status IN ('UNPAID', 'PARTIALLY_PAID')
+         AND b.grand_total - b.paid_total - b.debited_total > 0`;
+  }
+
+  // GST on posted bills (item lines and charges) by bill date, and on debit notes by note date, per rate.
+  purchaseTax(branchIds: string[], p: Period) {
+    const billsIn = Prisma.sql`${inBranches(Prisma.sql`b.branch_id`, branchIds)} AND b.kind = 'BILL' AND b.status NOT IN ('DRAFT', 'CANCELLED')`;
+    return this.prisma.$queryRaw<PurchaseTaxRow[]>`
+      SELECT 'BILL' AS source, x.itc AS "itcEligible", x.rate::text AS rate, SUM(x.taxable)::text AS taxable,
+             SUM(x.cgst)::text AS cgst, SUM(x.sgst)::text AS sgst, SUM(x.igst)::text AS igst
+        FROM (
+          SELECT b.itc_eligible AS itc, l.gst_rate AS rate, l.taxable, l.cgst, l.sgst, l.igst
+            FROM purchase_bill_lines l JOIN purchase_bills b ON b.id = l.bill_id
+           WHERE ${billsIn} AND b.bill_date BETWEEN ${p.fromDay}::date AND ${p.toDay}::date
+          UNION ALL
+          SELECT b.itc_eligible, ch.gst_rate, ch.amount, ch.cgst, ch.sgst, ch.igst
+            FROM purchase_bill_charges ch JOIN purchase_bills b ON b.id = ch.bill_id
+           WHERE ${billsIn} AND b.bill_date BETWEEN ${p.fromDay}::date AND ${p.toDay}::date
+        ) x
+       GROUP BY x.itc, x.rate
+      UNION ALL
+      SELECT 'DEBIT_NOTE', b.itc_eligible, l.gst_rate::text, SUM(l.taxable)::text, SUM(l.cgst)::text,
+             SUM(l.sgst)::text, SUM(l.igst)::text
+        FROM debit_note_lines l JOIN debit_notes d ON d.id = l.debit_note_id JOIN purchase_bills b ON b.id = d.bill_id
+       WHERE ${inBranches(Prisma.sql`d.branch_id`, branchIds)} AND d.note_date BETWEEN ${p.fromDay}::date AND ${p.toDay}::date
+       GROUP BY b.itc_eligible, l.gst_rate
+       ORDER BY 3`;
   }
 }

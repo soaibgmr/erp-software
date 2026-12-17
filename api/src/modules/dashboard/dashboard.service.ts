@@ -2,7 +2,7 @@ import { inject, injectable } from "inversify";
 import { DASHBOARD_RANGE_DAYS, toPaise } from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
 import { env } from "../../config/env";
-import type { AuthContext } from "../../common/auth-context";
+import { hasPermission, type AuthContext } from "../../common/auth-context";
 import { resolveBranchScope } from "../../common/branch-scope";
 import { startOfDayIn } from "../../utils/time";
 import type { IBranchRepository } from "../branches/interfaces/ibranch.repository";
@@ -50,15 +50,19 @@ export class DashboardService implements IDashboardService {
     const end = at(addDays(today, 1));
     const ids = scope.branchIds;
 
-    const [sales, previous, collections, receivables, gst] = ids.length
+    const seePayables = hasPermission(auth, "supplier.view");
+    const [sales, previous, collections, receivables, gst, payables, cash, top] = ids.length
       ? await Promise.all([
           this.dashboard.salesTotals(ids, start, end),
           this.dashboard.salesTotals(ids, at(previousFrom), start),
           this.dashboard.collections(ids, start, end),
           this.reports.openInvoices(ids, tz),
           this.dashboard.gstTotals(ids, start, end),
+          seePayables ? this.reports.openPurchaseBills(ids) : Promise.resolve([]),
+          this.dashboard.cashInHand(ids),
+          this.dashboard.topSellers(ids, start, end, 5),
         ])
-      : [{ total: "0", bills: 0 }, { total: "0", bills: 0 }, [], [], null];
+      : [{ total: "0", bills: 0 }, { total: "0", bills: 0 }, [], [], null, [], { amount: "0", shifts: 0 }, []];
 
     const net = (sale: string | undefined, ret: string | undefined) => toPaise(sale ?? "0") - toPaise(ret ?? "0");
     const cgst = net(gst?.cgst, gst?.returnCgst);
@@ -82,6 +86,16 @@ export class DashboardService implements IDashboardService {
         overdue30 += owed;
         overdueCustomers.add(key);
       }
+    }
+
+    let payable = 0;
+    let payableOverdue = 0;
+    const suppliers = new Set<string>();
+    for (const b of payables) {
+      const owed = toPaise(b.owed);
+      payable += owed;
+      suppliers.add(b.partyId ?? `name:${b.party}`);
+      if (b.dueDate && b.dueDate < today) payableOverdue += owed;
     }
 
     return {
@@ -117,6 +131,11 @@ export class DashboardService implements IDashboardService {
         overdue30: money(overdue30),
         overdueCustomers: overdueCustomers.size,
       },
+      payables: seePayables
+        ? { total: money(payable), suppliers: suppliers.size, overdue: money(payableOverdue) }
+        : null,
+      cashInHand: { amount: money(toPaise(cash.amount)), openShifts: cash.shifts },
+      topSellers: top.map((t) => ({ ...t, amount: money(toPaise(t.amount)) })),
     };
   }
 

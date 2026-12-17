@@ -1,5 +1,20 @@
 // Rows read by ReportRepository. Money and quantities arrive as numeric text from PostgreSQL.
 
+export interface ReferralRow {
+  invoiceId: string;
+  number: string;
+  date: Date;
+  branchCode: string;
+  customerName: string | null;
+  mechanicId: string;
+  mechanicName: string;
+  mechanicMobile: string;
+  percent: string;
+  taxable: string;
+  // Taxable value of credit notes against the bill (returns lower the commission).
+  returned: string;
+}
+
 export interface Period {
   // Inclusive calendar days in the app timezone.
   fromDay: string;
@@ -159,6 +174,8 @@ export interface StockValuationRow {
   purchasePrice: string;
   salePrice: string;
   lastSaleAt: Date | null;
+  // Last time stock came in (purchase, opening stock, transfer in…), for items never sold.
+  lastInAt: Date | null;
 }
 
 export interface StockMovementRow {
@@ -182,3 +199,46 @@ export interface CustomerPaymentRow {
   invoiceNumber: string;
   party: string;
 }
+
+// ---------- Profit and purchases ----------
+
+// One group of the Sales profit report. sales and cost are net of credit notes.
+export interface SalesProfitRow {
+  key: string;
+  label: string;
+  detail: string | null;
+  quantity: string;
+  sales: string;
+  cost: string;
+  // Item lines sold without any known cost (counted as zero cost).
+  noCost: number;
+}
+
+export interface PurchaseRegisterRow {
+  key: string;
+  label: string;
+  detail: string | null;
+  supplierGstin: string | null;
+  bills: number;
+  quantity: string | null;
+  taxable: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+  total: string;
+  paid: string | null;
+  balance: string | null;
+}
+
+// Purchase tax per GST rate: bills (lines and charges) or debit notes.
+export interface PurchaseTaxRow {
+  source: "BILL" | "DEBIT_NOTE";
+  itcEligible: boolean;
+  rate: string;
+  taxable: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+}
+
+export type ReportGroupKey = "invoice" | "day" | "customer" | "item" | "category";

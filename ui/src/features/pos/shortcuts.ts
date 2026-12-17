@@ -12,6 +12,8 @@ export const POS_SHORTCUTS: PosShortcut[] = [
   { keys: ["Enter"], label: "Edit quantity of the selected line", group: "Items" },
   { keys: ["Del"], label: "Remove the selected line", group: "Items" },
   { keys: ["Shift+F9"], label: "Discount on the selected line", group: "Items" },
+  { keys: ["Alt+V"], label: "Filter parts by vehicle", group: "Items" },
+  { keys: ["Alt+B"], label: "Filter parts by brand", group: "Items" },
 
   { keys: ["F7"], label: "Attach customer (mobile number)", group: "Bill" },
   { keys: ["F9"], label: "Discount on the whole bill", group: "Bill" },

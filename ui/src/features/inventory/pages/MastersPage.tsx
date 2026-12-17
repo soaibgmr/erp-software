@@ -6,6 +6,10 @@ import type { z } from "zod";
 import {
   brandCreateSchema,
   categoryCreateSchema,
+  FUEL_TYPE_LABELS,
+  FUEL_TYPES,
+  VEHICLE_TYPE_LABELS,
+  VEHICLE_TYPES,
   GST_RATES,
   HSN_SAC_KINDS,
   hsnSacCreateSchema,
@@ -27,6 +31,8 @@ import type { Brand, Category, HsnSac, VehicleMake, VehicleModel } from "@/lib/t
 import { applyServerErrors, cn, errorMessage } from "@/lib/utils";
 import { useCatalog, useDeleteCatalog, useSaveCatalog, type CatalogResource } from "../api";
 import { InventoryTabs } from "../components/common";
+import { ImportVehiclesDialog, LoadCommonVehiclesDialog } from "../components/VehicleBulkDialogs";
+import { vehicleLabel } from "../components/vehicle-label";
 
 export function MastersPage() {
   const { branch } = useAuth();
@@ -459,14 +465,27 @@ function VehiclesCard() {
   const [selected, setSelected] = useState<string | undefined>();
   const make = makes.data?.find((m) => m.id === selected) ?? makes.data?.[0];
   const models = useCatalog("vehicleModels", { makeId: make?.id });
+  const [bulk, setBulk] = useState<"common" | "import" | null>(null);
 
   return (
     <Card>
       <CardHeader
         title="Vehicle makes & models"
-        subtitle="Used for part compatibility. Pick a make to see its models."
-        actions={<AddButton onClick={() => setMakeEditing("new")}>Add make</AddButton>}
+        subtitle="Used for part compatibility and the vehicle filter at the counter. Pick a make to see its models."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setBulk("common")}>
+              Add common Indian vehicles
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setBulk("import")}>
+              Import CSV
+            </Button>
+            <AddButton onClick={() => setMakeEditing("new")}>Add make</AddButton>
+          </div>
+        }
       />
+      <LoadCommonVehiclesDialog open={bulk === "common"} onClose={() => setBulk(null)} />
+      <ImportVehiclesDialog open={bulk === "import"} onClose={() => setBulk(null)} />
       <CatalogSection<VehicleMake>
         resource="vehicleMakes"
         noun="make"
@@ -522,15 +541,72 @@ function VehiclesCard() {
             setEditing={setModelEditing}
             schema={vehicleModelCreateSchema.omit({ makeId: true })}
             extraBody={{ makeId: make.id }}
-            label={(m) => `${m.makeName} ${m.name}`}
-            toForm={(m) => ({ name: m?.name ?? "" })}
-            fields={[{ name: "name", label: "Model", required: true, inputProps: { placeholder: "Swift" } }]}
+            label={(m) => vehicleLabel(m)}
+            toForm={(m) => ({
+              name: m?.name ?? "",
+              variant: m?.variant ?? "",
+              vehicleType: m?.vehicleType ?? "",
+              fuelType: m?.fuelType ?? "",
+              yearFrom: m?.yearFrom ?? "",
+              yearTo: m?.yearTo ?? "",
+            })}
+            fields={[
+              { name: "name", label: "Model", required: true, inputProps: { placeholder: "Swift" }, className: "" },
+              { name: "variant", label: "Variant", inputProps: { placeholder: "VXi" }, className: "" },
+              {
+                name: "vehicleType",
+                label: "Type",
+                kind: "select",
+                className: "",
+                options: [
+                  { value: "", label: "Not set" },
+                  ...VEHICLE_TYPES.map((t) => ({ value: t, label: VEHICLE_TYPE_LABELS[t] })),
+                ],
+              },
+              {
+                name: "fuelType",
+                label: "Fuel",
+                kind: "select",
+                className: "",
+                options: [
+                  { value: "", label: "Not set" },
+                  ...FUEL_TYPES.map((t) => ({ value: t, label: FUEL_TYPE_LABELS[t] })),
+                ],
+              },
+              {
+                name: "yearFrom",
+                label: "Year from",
+                inputProps: { inputMode: "numeric", placeholder: "2018" },
+                className: "",
+              },
+              {
+                name: "yearTo",
+                label: "Year to",
+                helper: "Empty if still made",
+                inputProps: { inputMode: "numeric" },
+                className: "",
+              },
+            ]}
             empty={{
               icon: Car,
               title: `No ${make.name} models yet`,
               description: "Add models so parts can be marked compatible.",
             }}
-            columns={[{ key: "name", header: "Model", cell: (m) => <span className="text-ink">{m.name}</span> }]}
+            columns={[
+              { key: "name", header: "Model", cell: (m) => <span className="text-ink">{vehicleLabel(m, false)}</span> },
+              {
+                key: "type",
+                header: "Type",
+                cell: (m) => (
+                  <span className="text-slate">
+                    {[m.vehicleType && VEHICLE_TYPE_LABELS[m.vehicleType], m.fuelType && FUEL_TYPE_LABELS[m.fuelType]]
+                      .filter(Boolean)
+                      .join(" · ") || "—"}
+                  </span>
+                ),
+              },
+              { key: "items", header: "Parts", align: "right", cell: (m) => count(m.itemCount, "part") },
+            ]}
           />
         </div>
       )}

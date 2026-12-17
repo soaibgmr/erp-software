@@ -3,6 +3,7 @@ import type { InvoiceStatus, PaymentMethod } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { api } from "@/lib/api-client";
 import type {
+  VehicleHistoryBill,
   CreditNote,
   CustomerCredit,
   HeldCart,
@@ -37,10 +38,32 @@ function invalidateSales(qc: ReturnType<typeof useQueryClient>) {
   }
 }
 
+// ---------- Offline start ----------
+
+const shiftStorageKey = (branchId: string) => `erp.offline-shift.${branchId}`;
+
+function rememberOfflineShift(branchId: string, shift: ShiftReport | null) {
+  try {
+    if (shift) localStorage.setItem(shiftStorageKey(branchId), JSON.stringify(shift));
+    else localStorage.removeItem(shiftStorageKey(branchId));
+  } catch {
+    // Storage blocked.
+  }
+}
+
+function readOfflineShift(branchId: string): ShiftReport | undefined {
+  try {
+    const raw = localStorage.getItem(shiftStorageKey(branchId));
+    return raw ? (JSON.parse(raw) as ShiftReport) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // ---------- Cart ----------
 
 export type CartLineBody =
-  | { kind: "ITEM"; itemId: string; quantity: number; discount?: number }
+  | { kind: "ITEM"; itemId: string; quantity: number; discount?: number; serials?: string[] }
   | { kind: "LABOUR"; labourServiceId: string; quantity: number; discount?: number };
 
 export interface CartBody {
@@ -50,9 +73,13 @@ export interface CartBody {
 }
 
 export interface ChargeBody extends CartBody {
+  // Old parts taken back: their value counts as paid ("Old part exchange").
+  exchanges?: { itemId: string; quantity: number; value: number }[];
   payments: { mode: PaymentMethod; amount: number; tendered?: number | null; reference?: string | null }[];
   notes?: string | null;
   vehicleNumber?: string | null;
+  // The mechanic / garage who sent the customer.
+  referredById?: string | null;
   expectedTotal?: number;
   heldCartId?: string;
   // The approving manager signs in with their mobile number (or email).
@@ -102,8 +129,9 @@ export function useHeldCarts() {
 export function useHoldCart() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: CartBody & { label?: string | null; vehicleNumber?: string | null }) =>
-      api.post<HeldCart>("/pos/held-carts", body),
+    mutationFn: (
+      body: CartBody & { label?: string | null; vehicleNumber?: string | null; referredById?: string | null },
+    ) => api.post<HeldCart>("/pos/held-carts", body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["held-carts"] }),
   });
 }
@@ -122,7 +150,14 @@ export function useCurrentShift() {
   const branchId = useBranchId();
   return useQuery({
     queryKey: salesKeys.shift(branchId),
-    queryFn: ({ signal }) => api.get<ShiftReport | null>("/shifts/current", undefined, signal),
+    queryFn: async ({ signal }) => {
+      const shift = await api.get<ShiftReport | null>("/shifts/current", undefined, signal);
+      rememberOfflineShift(branchId, shift);
+      return shift;
+    },
+    // Opened without internet: the POS starts from the last known shift (the server checks it when bills are sent).
+    initialData: () => (typeof navigator !== "undefined" && !navigator.onLine ? readOfflineShift(branchId) : undefined),
+    initialDataUpdatedAt: 0,
   });
 }
 
@@ -275,5 +310,15 @@ export function useCreateCreditNote() {
       refundMode: PaymentMethod;
     }) => api.post<CreditNote>("/credit-notes", body),
     onSuccess: () => invalidateSales(qc),
+  });
+}
+
+// Every bill for a vehicle number (or numbers containing the digits typed), across your branches.
+export function useVehicleHistory(q: string) {
+  return useQuery({
+    queryKey: ["invoices", "vehicle-history", q] as const,
+    queryFn: ({ signal }) => api.get<VehicleHistoryBill[]>("/invoices/vehicle-history", { q }, signal),
+    enabled: q.replace(/[^A-Za-z0-9]/g, "").length >= 3,
+    placeholderData: keepPreviousData,
   });
 }

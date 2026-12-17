@@ -44,6 +44,7 @@ export class CustomerService implements ICustomerService {
     // Cross-field rules run on the record as it will be after the change.
     const issues = customerRuleIssues({
       type: input.type ?? before.type,
+      commissionPercent: input.commissionPercent ?? Number(before.commissionPercent),
       gstin: input.gstin === undefined ? before.gstin : input.gstin,
       stateCode: input.stateCode === undefined ? before.stateCode : input.stateCode,
     });
@@ -61,6 +62,16 @@ export class CustomerService implements ICustomerService {
         entityId: id,
         before: { creditLimit: before.creditLimit, creditDays: before.creditDays },
         after: { creditLimit: after.creditLimit, creditDays: after.creditDays },
+      });
+    }
+    // Price level and commission decide what the customer pays and what a mechanic earns.
+    if (after.priceLevel !== before.priceLevel || after.commissionPercent !== before.commissionPercent) {
+      await this.audit.record(auth, {
+        action: "customer.pricing.update",
+        entity: "Customer",
+        entityId: id,
+        before: { priceLevel: before.priceLevel, commissionPercent: before.commissionPercent },
+        after: { priceLevel: after.priceLevel, commissionPercent: after.commissionPercent },
       });
     }
     return after;

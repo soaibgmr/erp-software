@@ -2,6 +2,7 @@ import { inject, injectable } from "inversify";
 import type { Request, Response } from "express";
 import { TYPES } from "../../config/ioc.types";
 import { sendCreated, sendPaginated, sendSuccess } from "../../common/api-response";
+import { hideCost } from "../../common/cost-visibility";
 import { badRequest } from "../../common/http-error";
 import type {
   IStockAdjustmentService,
@@ -23,13 +24,16 @@ export class StockController {
   // ---------- Levels and ledger ----------
 
   list = async (_req: Request, res: Response) => {
-    sendPaginated(res, await this.stock.list(res.locals.auth, res.locals.branchId, res.locals.query));
+    sendPaginated(res, hideCost(res.locals.auth, await this.stock.list(res.locals.auth, res.locals.branchId, res.locals.query)));
   };
 
   ledger = async (_req: Request, res: Response) => {
     const branchId = res.locals.query.branchId ?? res.locals.branchId;
     if (!branchId) throw badRequest("Choose a branch");
-    sendPaginated(res, await this.stock.ledger(res.locals.auth, res.locals.params.itemId, branchId, res.locals.query));
+    sendPaginated(
+      res,
+      hideCost(res.locals.auth, await this.stock.ledger(res.locals.auth, res.locals.params.itemId, branchId, res.locals.query)),
+    );
   };
 
   updateSettings = async (_req: Request, res: Response) => {

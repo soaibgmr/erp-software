@@ -1,5 +1,14 @@
-import { convertQuantity, rateInUnit, sellUnitsFor, type BillDiscount, type ItemUnit } from "@erp-software/shared";
-import type { CartBody } from "@/features/invoices/api";
+import {
+  convertQuantity,
+  rateInUnit,
+  resolveUnitPrice,
+  sellUnitsFor,
+  type BillDiscount,
+  type ExtraPriceLevel,
+  type ItemUnit,
+  type PriceLevel,
+} from "@erp-software/shared";
+import type { CartBody, ChargeBody } from "@/features/invoices/api";
 import type { CustomerCredit } from "@/lib/types";
 
 // POS cart state: a reducer persisted to sessionStorage per branch, so a refresh doesn't lose a sale.
@@ -21,6 +30,34 @@ export interface CartLine {
   baseUnit: string;
   baseRate: number;
   baseAvailable: number | null;
+  // The item's price list (in its own unit): the rate follows the customer's price level and the quantity.
+  // Missing on labour and on lines loaded from a held cart (the server quote prices those).
+  pricing?: LinePricing;
+  // Batteries and other serial-numbered items: one serial per unit sold, typed or scanned at the counter.
+  trackSerials?: boolean;
+  serials?: string[];
+}
+
+// An old part taken back (old-battery exchange); its value is paid off the bill.
+export interface CartExchange {
+  itemId: string;
+  name: string;
+  quantity: number;
+  value: number; // ₹ for all of them
+}
+
+export interface LinePricing {
+  salePrice: number;
+  levelPrices: Partial<Record<ExtraPriceLevel, number>>;
+  qtyBreaks: { minQty: number; price: number }[];
+}
+
+// The rate for the customer's level and this quantity (counted in the item's unit), like the server's.
+export function reprice<L extends CartLine>(l: L, level: PriceLevel | null | undefined): L {
+  if (!l.pricing) return l;
+  const base = resolveUnitPrice(l.pricing, level, convertQuantity(qtyOf(l), l.unit, l.baseUnit)).price;
+  if (base === l.baseRate && l.rate === rateInUnit(base, l.baseUnit, l.unit)) return l;
+  return { ...l, baseRate: base, rate: rateInUnit(base, l.baseUnit, l.unit) };
 }
 
 // The line sold in another unit (metres ↔ feet); price and stock follow, the typed quantity stays.
@@ -41,6 +78,9 @@ export interface CartState {
   heldCartId: string | null;
   // Optional vehicle number for the bill, as typed (the server tidies it).
   vehicleNumber: string;
+  // The mechanic / garage who sent the customer (earns commission on the bill).
+  referredBy: { id: string; name: string } | null;
+  exchanges: CartExchange[];
   // One key per charge attempt, reused by retries until the charge succeeds; any cart change resets it.
   idempotencyKey: string;
 }
@@ -55,6 +95,11 @@ export type CartAction =
   | { type: "setCustomer"; customer: CustomerCredit | null }
   | { type: "setBillDiscount"; billDiscount: BillDiscount | null }
   | { type: "setVehicleNumber"; vehicleNumber: string }
+  | { type: "setReferredBy"; referredBy: { id: string; name: string } | null }
+  | { type: "setSerials"; key: string; serials: string[] }
+  | { type: "setExchanges"; exchanges: CartExchange[] }
+  // Rates from the server quote for these exact lines (no new idempotency key: the cart didn't change).
+  | { type: "syncRates"; rates: { key: string; quantity: number; unit: string; rate: number }[] }
   | {
       type: "load";
       lines: CartLine[];
@@ -62,6 +107,7 @@ export type CartAction =
       billDiscount: BillDiscount | null;
       heldCartId: string | null;
       vehicleNumber?: string | null;
+      referredBy?: { id: string; name: string } | null;
     }
   | { type: "clear" };
 
@@ -83,13 +129,20 @@ export const emptyCart = (): CartState => ({
   billDiscount: null,
   heldCartId: null,
   vehicleNumber: "",
+  referredBy: null,
+  exchanges: [],
   idempotencyKey: newKey(),
 });
 
 const fmtQty = (n: number) => String(Math.round(n * 1000) / 1000);
 
 export function cartReducer(state: CartState, action: CartAction): CartState {
-  const changed = (s: Omit<CartState, "idempotencyKey">): CartState => ({ ...s, idempotencyKey: newKey() });
+  // Every change re-prices the lines for the customer's level and quantities, and gets a new charge key.
+  const changed = (s: Omit<CartState, "idempotencyKey">): CartState => ({
+    ...s,
+    lines: s.lines.map((l) => reprice(l, s.customer?.priceLevel)),
+    idempotencyKey: newKey(),
+  });
   const map = (key: string, fn: (l: CartLine) => CartLine) => state.lines.map((l) => (lineKey(l) === key ? fn(l) : l));
 
   switch (action.type) {
@@ -122,6 +175,29 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
       return changed({ ...state, billDiscount: action.billDiscount });
     case "setVehicleNumber":
       return changed({ ...state, vehicleNumber: action.vehicleNumber });
+    case "setReferredBy":
+      return changed({ ...state, referredBy: action.referredBy });
+    case "setSerials":
+      return changed({ ...state, lines: map(action.key, (l) => ({ ...l, serials: action.serials })) });
+    case "setExchanges":
+      return changed({ ...state, exchanges: action.exchanges });
+    case "syncRates": {
+      // Only when the quote still describes the cart as it is.
+      const same =
+        action.rates.length === state.lines.length &&
+        action.rates.every((r, i) => {
+          const l = state.lines[i]!;
+          return r.key === lineKey(l) && r.quantity === qtyOf(l) && r.unit === l.unit;
+        });
+      if (!same || action.rates.every((r, i) => r.rate === state.lines[i]!.rate)) return state;
+      return {
+        ...state,
+        lines: state.lines.map((l, i) => {
+          const rate = action.rates[i]!.rate;
+          return rate === l.rate ? l : { ...l, rate, baseRate: rateInUnit(rate, l.unit, l.baseUnit) };
+        }),
+      };
+    }
     case "load":
       return changed({
         lines: action.lines,
@@ -129,6 +205,8 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
         billDiscount: action.billDiscount,
         heldCartId: action.heldCartId,
         vehicleNumber: action.vehicleNumber ?? "",
+        referredBy: action.referredBy ?? null,
+        exchanges: [],
       });
     case "clear":
       return emptyCart();
@@ -153,6 +231,27 @@ export function toCartBody(state: CartState): CartBody {
           : { kind: "LABOUR" as const, labourServiceId: l.id, quantity: qtyOf(l), discount: l.discount },
       ),
     billDiscount: state.billDiscount && state.billDiscount.value > 0 ? state.billDiscount : null,
+  };
+}
+
+// Lines that still need serial numbers before charging (one per unit).
+export const missingSerials = (state: CartState) =>
+  state.lines.filter((l) => l.trackSerials && (l.serials?.length ?? 0) !== qtyOf(l));
+
+export const exchangeTotalPaise = (state: CartState) =>
+  state.exchanges.reduce((s, e) => s + Math.round(e.value * 100), 0);
+
+// The charge also sends the serials sold and the old parts taken back (the quote doesn't need them).
+export function toChargeParts(state: CartState): Pick<ChargeBody, "lines" | "exchanges"> {
+  const serialsByKey = new Map(state.lines.map((l) => [lineKey(l), l.serials ?? []]));
+  return {
+    lines: toCartBody(state).lines.map((l) => {
+      const serials = l.kind === "ITEM" ? serialsByKey.get(`ITEM:${l.itemId}`) : undefined;
+      return serials?.length ? { ...l, serials } : l;
+    }),
+    ...(state.exchanges.length && {
+      exchanges: state.exchanges.map(({ itemId, quantity, value }) => ({ itemId, quantity, value })),
+    }),
   };
 }
 

@@ -3,6 +3,12 @@ import {
   AGEING_BUCKETS,
   ageingBucket,
   PAYMENT_METHOD_LABELS,
+  PURCHASE_GROUP_BY_LABELS,
+  SALES_GROUP_BY_LABELS,
+  reportGroupBys,
+  DEAD_STOCK_PERIOD_LABELS,
+  deadStockDays,
+  type DeadStockPeriod,
   REPORT_MAX_DAYS,
   reportDefinition,
   toPaise,
@@ -18,16 +24,16 @@ import {
 } from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
 import { env } from "../../config/env";
-import type { AuthContext } from "../../common/auth-context";
+import { hasPermission, type AuthContext } from "../../common/auth-context";
 import { resolveBranchScope, type BranchScope } from "../../common/branch-scope";
-import { badRequest, notFound } from "../../common/http-error";
+import { badRequest, forbidden, notFound } from "../../common/http-error";
 import { startOfDayIn } from "../../utils/time";
 import type { IBranchRepository } from "../branches/interfaces/ibranch.repository";
 import { addDays, daysBetween, todayIn } from "../../common/date-only";
 import { buildGstr1, classifyInvoice, type Gstr1Json } from "./gstr1";
 import type { IReportRepository } from "./interfaces/ireport.repository";
 import type { IReportService } from "./interfaces/ireport.service";
-import type { GstInvoiceRateRow, OpenDocumentRow, Period } from "./report.types";
+import type { GstInvoiceRateRow, OpenDocumentRow, Period, PurchaseTaxRow, ReportGroupKey } from "./report.types";
 import { buildTallyXml, TALLY_LEDGERS, type TallyEntry, type TallyVoucher } from "./tally";
 
 const money = (paise: number) => (paise / 100).toFixed(2);
@@ -97,14 +103,22 @@ export class ReportService implements IReportService {
   ): Promise<ReportResult> {
     const def = reportDefinition(name);
     if (!def) throw notFound("Report not found");
+    if (def.permission && !hasPermission(auth, def.permission))
+      throw forbidden("You don't have permission to see this report");
+    // Each report with a "group by" has its own choices; the first is the default.
+    const choices = reportGroupBys(def.name);
+    if (query.groupBy && !choices?.some((c) => c.value === query.groupBy))
+      throw badRequest(`${def.title} can't be grouped by ${query.groupBy}`);
+    const groupBy = choices ? (query.groupBy ?? choices[0]!.value) : undefined;
+    const groupTitle =
+      choices && groupBy !== choices[0]!.value && def.name !== "dead-stock"
+        ? choices.find((c) => c.value === groupBy)!.label
+        : null;
     const scope = await resolveBranchScope(this.branches, auth, query.branchId, currentBranchId);
     const p = this.period(query.from, query.to);
     const result = (tables: ReportTable[], notes: string[] = []): ReportResult => ({
       name: def.name,
-      title:
-        def.name === "sales-register" && query.groupBy !== "invoice"
-          ? `${def.title} by ${groupLabel[query.groupBy]}`
-          : def.title,
+      title: groupTitle ? `${def.title} by ${groupTitle.toLowerCase()}` : def.title,
       from: def.dated ? p.fromDay : null,
       to: def.dated ? p.toDay : null,
       asOf: todayIn(p.timeZone),
@@ -116,7 +130,7 @@ export class ReportService implements IReportService {
 
     switch (def.name as ReportName) {
       case "sales-register":
-        return result(await this.salesRegister(scope, p, query));
+        return result(await this.salesRegister(scope, p, { ...query, groupBy }));
       case "day-book":
         return result(await this.dayBook(scope, p));
       case "shift":
@@ -127,8 +141,26 @@ export class ReportService implements IReportService {
       }
       case "gstr3b":
         return result(await this.gstr3b(scope, p), [
-          "Purchases are not recorded in this software, so input tax credit (table 4) is not shown. Take it from GSTR-2B on the GST portal.",
+          "Input tax credit is taken from the supplier bills entered here. Check it against GSTR-2B on the GST portal before filing: credit is allowed only for bills your suppliers have filed.",
+          "Net tax is output tax minus eligible credit per head; the portal applies the set-off order (IGST credit first) when you file.",
         ]);
+      case "sales-profit":
+        return result(await this.salesProfit(scope, p, groupBy as ReportGroupKey), [
+          "Profit = sales before GST, less returns, minus the cost recorded at the time of sale (average purchase cost, else the item's purchase price).",
+        ]);
+      case "purchase-register":
+        return result(
+          await this.purchaseRegister(scope, p, groupBy as "bill" | "day" | "supplier" | "item", query.supplierId),
+          ["Posted supplier bills by bill date. Drafts, cancelled bills and old dues are left out."],
+        );
+      case "payables-ageing":
+        return result([
+          this.ageing(await this.reports.openPurchaseBills(scope.branchIds), todayIn(p.timeZone), "Supplier"),
+        ]);
+      case "itc-summary": {
+        const { tables, notes } = await this.itcSummary(scope, p);
+        return result(tables, notes);
+      }
       case "hsn-summary":
         return result([await this.hsnTable(scope, p)]);
       case "receivables-ageing":
@@ -138,16 +170,33 @@ export class ReportService implements IReportService {
       case "stock-valuation":
         return result(
           [await this.stockValuation(scope, p)],
-          ["Value at purchase price uses each item's purchase price from the item master."],
+          ["Cost is the average purchase cost from supplier bills; items never bought on a bill use the purchase price typed on the item."],
         );
       case "stock-movement":
         return result([await this.stockMovement(scope, p)]);
+      case "dead-stock": {
+        const days = deadStockDays(groupBy as DeadStockPeriod);
+        return {
+          ...result(
+            [await this.deadStock(scope, p, days)],
+            [
+              `Items in stock with no sale in the last ${days} days. Items never sold count from the last time stock came in.`,
+              "Cost is the average purchase cost from supplier bills, or the purchase price typed on the item.",
+            ],
+          ),
+          title: `Dead stock: no sale in ${DEAD_STOCK_PERIOD_LABELS[groupBy as DeadStockPeriod]}`,
+        };
+      }
+      case "mechanic-commission":
+        return result(await this.mechanicCommission(scope, p), [
+          "Commission = bill value before GST, less returns (credit notes), × the mechanic's commission % on the day of the bill. Cancelled bills are left out.",
+        ]);
     }
   }
 
   // ---------- Sales ----------
 
-  private async salesRegister(scope: BranchScope, p: Period, q: ReportQuery): Promise<ReportTable[]> {
+  private async salesRegister(scope: BranchScope, p: Period, q: ReportQuery & { groupBy?: string }): Promise<ReportTable[]> {
     const multi = scope.branchIds.length > 1;
     switch (q.groupBy) {
       case "invoice": {
@@ -321,6 +370,8 @@ export class ReportService implements IReportService {
           ),
         ];
       }
+      default:
+        throw badRequest(`Sales register can't be grouped by ${q.groupBy}`);
     }
   }
 
@@ -389,6 +440,66 @@ export class ReportService implements IReportService {
             variance: counted == null ? null : money(counted - expected),
           };
         }),
+      ),
+    ];
+  }
+
+  private async mechanicCommission(scope: BranchScope, p: Period): Promise<ReportTable[]> {
+    const rows = await this.reports.referrals(scope.branchIds, p);
+    const bills = rows.map((r) => {
+      const net = Math.max(P(r.taxable) - P(r.returned), 0);
+      return { r, net, commission: Math.round((net * Number(r.percent)) / 100) };
+    });
+    const byMechanic = new Map<string, { name: string; mobile: string; bills: number; net: number; commission: number }>();
+    for (const b of bills) {
+      const m = byMechanic.get(b.r.mechanicId) ?? { name: b.r.mechanicName, mobile: b.r.mechanicMobile, bills: 0, net: 0, commission: 0 };
+      m.bills += 1;
+      m.net += b.net;
+      m.commission += b.commission;
+      byMechanic.set(b.r.mechanicId, m);
+    }
+    return [
+      table(
+        "mechanics",
+        [
+          col("mechanic", "Mechanic / garage"),
+          col("mobile", "Mobile"),
+          col("bills", "Bills", "int"),
+          col("net", "Sales before GST", "money"),
+          col("commission", "Commission", "money"),
+        ],
+        [...byMechanic.values()].map((m) => ({
+          mechanic: m.name,
+          mobile: m.mobile,
+          bills: m.bills,
+          net: money(m.net),
+          commission: money(m.commission),
+        })),
+        "By mechanic",
+      ),
+      table(
+        "bills",
+        [
+          col("date", "Date", "datetime"),
+          col("number", "Invoice"),
+          ...(scope.branchIds.length > 1 ? [col("branch", "Branch")] : []),
+          col("customer", "Customer"),
+          col("mechanic", "Mechanic / garage"),
+          col("net", "Sales before GST", "money"),
+          col("percent", "Commission %", "percent"),
+          col("commission", "Commission", "money"),
+        ],
+        bills.map(({ r, net, commission }) => ({
+          date: r.date.toISOString(),
+          number: r.number,
+          branch: r.branchCode,
+          customer: r.customerName,
+          mechanic: r.mechanicName,
+          net: money(net),
+          percent: Number(r.percent),
+          commission: money(commission),
+        })),
+        "Bills",
       ),
     ];
   }
@@ -579,9 +690,10 @@ export class ReportService implements IReportService {
   }
 
   private async gstr3b(scope: BranchScope, p: Period): Promise<ReportTable[]> {
-    const [invoices, creditNotes] = await Promise.all([
+    const [invoices, creditNotes, purchaseTax] = await Promise.all([
       this.reports.gstInvoiceRates(scope.branchIds, p),
       this.reports.gstCreditNoteRates(scope.branchIds, p),
+      this.reports.purchaseTax(scope.branchIds, p),
     ]);
     type Acc = { taxable: number; igst: number; cgst: number; sgst: number };
     const zero = (): Acc => ({ taxable: 0, igst: 0, cgst: 0, sgst: 0 });
@@ -648,7 +760,169 @@ export class ReportService implements IReportService {
         "Tax on outward supplies",
         false,
       ),
+      ...this.gstr3bItc(taxable, purchaseTax),
     ];
+  }
+
+  // Table 4 (eligible ITC = posted bills less debit notes; ineligible shown apart) and net tax per head.
+  gstr3bItc(output: { igst: number; cgst: number; sgst: number }, rows: PurchaseTaxRow[]): ReportTable[] {
+    const itc = itcTotals(rows);
+    const heads = [col("head", "Details"), col("igst", "IGST", "money"), col("cgst", "CGST", "money"), col("sgst", "SGST", "money")];
+    const fmt = (a: { igst: number; cgst: number; sgst: number }) => ({
+      igst: money(a.igst),
+      cgst: money(a.cgst),
+      sgst: money(a.sgst),
+    });
+    const net = {
+      igst: itc.eligible.igst - itc.returned.igst,
+      cgst: itc.eligible.cgst - itc.returned.cgst,
+      sgst: itc.eligible.sgst - itc.returned.sgst,
+    };
+    return [
+      table(
+        "itc",
+        heads,
+        [
+          { head: "4A(5) All other ITC (purchase bills)", ...fmt(itc.eligible) },
+          { head: "4B(2) Reversed: purchase returns (debit notes)", ...fmt(itc.returned) },
+          { head: "4C Net ITC available", ...fmt(net) },
+          { head: "4D(2) Ineligible ITC (not claimable)", ...fmt(itc.ineligible) },
+        ],
+        "4 Eligible input tax credit",
+        false,
+      ),
+      table(
+        "net-tax",
+        heads,
+        [
+          {
+            head: "Output tax − net ITC (negative = credit carried forward)",
+            ...fmt({ igst: output.igst - net.igst, cgst: output.cgst - net.cgst, sgst: output.sgst - net.sgst }),
+          },
+        ],
+        "Net tax",
+        false,
+      ),
+    ];
+  }
+
+  // ---------- Profit and purchases ----------
+
+  private async salesProfit(scope: BranchScope, p: Period, groupBy: ReportGroupKey): Promise<ReportTable[]> {
+    const rows = await this.reports.salesProfit(scope.branchIds, p, groupBy);
+    const detailLabel: Partial<Record<ReportGroupKey, string>> = {
+      invoice: "Date · customer",
+      day: "Bills",
+      customer: "Mobile",
+      item: "SKU",
+    };
+    const columns = [
+      col("label", SALES_GROUP_BY_LABELS[groupBy]),
+      ...(detailLabel[groupBy] ? [col("detail", detailLabel[groupBy]!)] : []),
+      ...(groupBy === "item" ? [col("quantity", "Qty sold", "qty")] : []),
+      col("sales", "Sales (before GST)", "money"),
+      col("cost", "Cost", "money"),
+      col("profit", "Profit", "money"),
+      col("margin", "Margin %", "percent"),
+      col("noCost", "Lines without cost", "int"),
+    ];
+    const out = rows.map((r) => {
+      const sales = P(r.sales);
+      const profit = sales - P(r.cost);
+      return {
+        label: r.label,
+        detail: r.detail,
+        quantity: qty(r.quantity),
+        sales: money(sales),
+        cost: money(P(r.cost)),
+        profit: money(profit),
+        margin: marginPercent(profit, sales),
+        noCost: r.noCost,
+      };
+    });
+    const t = table("profit", columns, out);
+    if (t.totals) t.totals.margin = marginPercent(P(t.totals.profit as string), P(t.totals.sales as string));
+    return [t];
+  }
+
+  private async purchaseRegister(
+    scope: BranchScope,
+    p: Period,
+    groupBy: "bill" | "day" | "supplier" | "item",
+    supplierId?: string,
+  ): Promise<ReportTable[]> {
+    const rows = await this.reports.purchaseRegister(scope.branchIds, p, groupBy, supplierId);
+    const byBill = groupBy !== "item";
+    const columns = [
+      col("label", groupBy === "bill" ? "Our no." : PURCHASE_GROUP_BY_LABELS[groupBy]),
+      ...(groupBy === "bill" ? [col("detail", "Date · supplier · their bill no.")] : []),
+      ...(groupBy === "item" ? [col("detail", "SKU"), col("quantity", "Qty", "qty")] : []),
+      ...(groupBy === "bill" || groupBy === "supplier" ? [col("gstin", "GSTIN")] : []),
+      ...(groupBy === "bill" ? [] : [col("bills", "Bills", "int")]),
+      col("taxable", "Taxable", "money"),
+      col("cgst", "CGST", "money"),
+      col("sgst", "SGST", "money"),
+      col("igst", "IGST", "money"),
+      col("total", byBill ? "Bill total" : "Total", "money"),
+      ...(byBill ? [col("paid", "Paid", "money"), col("balance", "Balance", "money")] : []),
+    ];
+    return [
+      table(
+        "purchases",
+        columns,
+        rows.map((r) => ({
+          label: r.label,
+          detail: r.detail,
+          quantity: r.quantity == null ? null : qty(r.quantity),
+          gstin: r.supplierGstin,
+          bills: r.bills,
+          taxable: money(P(r.taxable)),
+          cgst: money(P(r.cgst)),
+          sgst: money(P(r.sgst)),
+          igst: money(P(r.igst)),
+          total: money(P(r.total)),
+          paid: r.paid == null ? null : money(P(r.paid)),
+          balance: r.balance == null ? null : money(P(r.balance)),
+        })),
+      ),
+    ];
+  }
+
+  private async itcSummary(scope: BranchScope, p: Period): Promise<{ tables: ReportTable[]; notes: string[] }> {
+    const rows = await this.reports.purchaseTax(scope.branchIds, p);
+    const columns = [
+      col("rate", "GST rate %", "percent"),
+      col("taxable", "Taxable", "money"),
+      col("igst", "IGST", "money"),
+      col("cgst", "CGST", "money"),
+      col("sgst", "SGST", "money"),
+      col("tax", "Total tax", "money"),
+    ];
+    const byRate = (source: PurchaseTaxRow["source"], eligible: boolean, sign = 1) =>
+      rows
+        .filter((r) => r.source === source && r.itcEligible === eligible)
+        .map((r) => ({
+          rate: Number(r.rate).toFixed(2),
+          taxable: money(sign * P(r.taxable)),
+          igst: money(sign * P(r.igst)),
+          cgst: money(sign * P(r.cgst)),
+          sgst: money(sign * P(r.sgst)),
+          tax: money(sign * (P(r.igst) + P(r.cgst) + P(r.sgst))),
+        }));
+    const itc = itcTotals(rows);
+    const netTax = (["igst", "cgst", "sgst"] as const).reduce((a, k) => a + itc.eligible[k] - itc.returned[k], 0);
+    const tables = [
+      table("eligible", columns, byRate("BILL", true), "Eligible ITC on purchase bills"),
+      table("returns", columns, byRate("DEBIT_NOTE", true, -1), "Less: purchase returns (debit notes)"),
+      table("ineligible", columns, byRate("BILL", false), "Not claimable (composition or unregistered suppliers, or marked not eligible)"),
+    ];
+    return {
+      tables,
+      notes: [
+        `Net eligible ITC for the period: ₹${money(netTax)}.`,
+        "Purchase bills count by the supplier's bill date, debit notes by their date. Check against GSTR-2B before claiming.",
+      ],
+    };
   }
 
   private async hsnTable(scope: BranchScope, p: Period, title?: string): Promise<ReportTable> {
@@ -758,6 +1032,47 @@ export class ReportService implements IReportService {
         daysSinceSale: r.lastSaleAt ? daysBetween(todayIn(p.timeZone, r.lastSaleAt), todayIn(p.timeZone, now)) : null,
       })),
     );
+  }
+
+  private async deadStock(scope: BranchScope, p: Period, days: number): Promise<ReportTable> {
+    const today = todayIn(p.timeZone);
+    const rows = (await this.reports.stockValuation(scope.branchIds))
+      .filter((r) => Number(r.onHand) > 0)
+      .map((r) => {
+        const since = r.lastSaleAt ?? r.lastInAt;
+        return { r, idle: since ? daysBetween(todayIn(p.timeZone, since), today) : null };
+      })
+      .filter(({ idle }) => idle === null || idle >= days)
+      .sort((a, b) => Number(b.r.onHand) * P(b.r.purchasePrice) - Number(a.r.onHand) * P(a.r.purchasePrice));
+    const columns = [
+      col("sku", "SKU"),
+      col("name", "Item"),
+      col("category", "Category"),
+      col("unit", "Unit"),
+      col("onHand", "On hand", "qty"),
+      col("cost", "Cost", "money"),
+      col("value", "Money stuck (at cost)", "money"),
+      col("lastSaleAt", "Last sold", "date"),
+      col("idleDays", "Days without a sale", "int"),
+    ];
+    const t = table(
+      "items",
+      columns,
+      rows.map(({ r, idle }) => ({
+        sku: r.sku,
+        name: r.name,
+        category: r.category,
+        unit: r.unit,
+        onHand: qty(r.onHand),
+        cost: money(P(r.purchasePrice)),
+        value: money(Math.round(Number(r.onHand) * P(r.purchasePrice))),
+        lastSaleAt: r.lastSaleAt ? todayIn(p.timeZone, r.lastSaleAt) : null,
+        idleDays: idle,
+      })),
+    );
+    // A total of unit costs or of days means nothing.
+    if (t.totals) Object.assign(t.totals, { cost: null, idleDays: null });
+    return t;
   }
 
   private async stockMovement(scope: BranchScope, p: Period): Promise<ReportTable> {
@@ -894,11 +1209,23 @@ export class ReportService implements IReportService {
   }
 }
 
-const groupLabel: Record<ReportQuery["groupBy"], string> = {
-  invoice: "invoice",
-  day: "day",
-  customer: "customer",
-  item: "item",
-  category: "category",
-  mode: "payment mode",
-};
+type TaxHeads = { igst: number; cgst: number; sgst: number };
+
+// Purchase GST split into eligible credit, credit reversed by debit notes and ineligible tax, in paise.
+export function itcTotals(rows: PurchaseTaxRow[]): { eligible: TaxHeads; returned: TaxHeads; ineligible: TaxHeads } {
+  const zero = (): TaxHeads => ({ igst: 0, cgst: 0, sgst: 0 });
+  const out = { eligible: zero(), returned: zero(), ineligible: zero() };
+  for (const r of rows) {
+    const bucket =
+      r.source === "DEBIT_NOTE" ? (r.itcEligible ? out.returned : null) : r.itcEligible ? out.eligible : out.ineligible;
+    if (!bucket) continue;
+    bucket.igst += P(r.igst);
+    bucket.cgst += P(r.cgst);
+    bucket.sgst += P(r.sgst);
+  }
+  return out;
+}
+
+// Profit as a percentage of sales, 2 decimals; null when there were no sales.
+export const marginPercent = (profitPaise: number, salesPaise: number): string | null =>
+  salesPaise === 0 ? null : ((profitPaise * 100) / salesPaise).toFixed(2);

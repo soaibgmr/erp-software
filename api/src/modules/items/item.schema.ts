@@ -9,6 +9,11 @@ export const listItemsQuerySchema = z.object({
   categoryId: z.uuid().optional(),
   brandId: z.uuid().optional(),
   isActive: z.stringbool().optional(),
+  vehicleModelId: z.uuid().optional(),
+  makeId: z.uuid().optional(),
+  inStock: z.stringbool().optional(),
+  // true: only scrap items (old parts); false: leave them out (the POS grid).
+  isScrap: z.stringbool().optional(),
   sort: z.enum(["name", "sku", "recent"]).default("name"),
 });
 

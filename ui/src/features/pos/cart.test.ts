@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { cartReducer, emptyCart, isScan, lineKey, toCartBody, type CartLine } from "./cart";
+import {
+  cartReducer,
+  emptyCart,
+  exchangeTotalPaise,
+  isScan,
+  lineKey,
+  missingSerials,
+  toCartBody,
+  toChargeParts,
+  type CartLine,
+} from "./cart";
+import { itemToLine } from "./item-to-line";
 
 const oil: Omit<CartLine, "quantity" | "discount"> = {
   kind: "ITEM",
@@ -107,5 +118,81 @@ describe("cartReducer", () => {
       lines: [{ kind: "LABOUR", labourServiceId: "lab-1", quantity: 1, discount: 0 }],
       billDiscount: null,
     });
+  });
+});
+
+describe("price levels and quantity prices", () => {
+  const battery: Omit<CartLine, "quantity" | "discount"> = {
+    ...oil,
+    id: "item-9",
+    name: "Battery 35Ah",
+    rate: 4000,
+    baseRate: 4000,
+    pricing: { salePrice: 4000, levelPrices: { MECHANIC: 3800 }, qtyBreaks: [{ minQty: 5, price: 3700 }] },
+  };
+  const mechanic = { id: "c1", priceLevel: "MECHANIC", name: "Babu Garage" } as never;
+
+  it("re-prices when the quantity reaches a quantity price", () => {
+    let s = cartReducer(emptyCart(), { type: "add", line: battery, quantity: 4 });
+    expect(s.lines[0]!.rate).toBe(4000);
+    s = cartReducer(s, { type: "step", key: lineKey(battery), delta: 1 });
+    expect(s.lines[0]!.rate).toBe(3700);
+    s = cartReducer(s, { type: "setQty", key: lineKey(battery), quantity: "2" });
+    expect(s.lines[0]!.rate).toBe(4000);
+  });
+
+  it("re-prices for the customer's price level, and back when they change", () => {
+    let s = cartReducer(emptyCart(), { type: "add", line: battery });
+    s = cartReducer(s, { type: "setCustomer", customer: mechanic });
+    expect(s.lines[0]!.rate).toBe(3800);
+    s = cartReducer(s, { type: "setCustomer", customer: null });
+    expect(s.lines[0]!.rate).toBe(4000);
+  });
+
+  it("takes the server's rates only for the same lines, keeping the charge key", () => {
+    const s = cartReducer(emptyCart(), { type: "add", line: { ...oil, pricing: undefined }, quantity: 2 });
+    const synced = cartReducer(s, {
+      type: "syncRates",
+      rates: [{ key: lineKey(oil), quantity: 2, unit: "PCS", rate: 500 }],
+    });
+    expect(synced.lines[0]).toMatchObject({ rate: 500, baseRate: 500 });
+    expect(synced.idempotencyKey).toBe(s.idempotencyKey);
+    const stale = cartReducer(s, {
+      type: "syncRates",
+      rates: [{ key: lineKey(oil), quantity: 3, unit: "PCS", rate: 500 }],
+    });
+    expect(stale).toBe(s);
+  });
+});
+
+describe("serials and old-part exchange", () => {
+  const battery = itemToLine({
+    id: "bat-1",
+    name: "Battery 35Ah",
+    sku: "BAT-1",
+    unit: "PCS",
+    salePrice: "4000",
+    gstRate: 28,
+    taxInclusive: true,
+    trackSerials: true,
+    stock: { available: "5" },
+  });
+
+  it("needs one serial per unit and sends them only with the charge", () => {
+    let s = cartReducer(emptyCart(), { type: "add", line: battery, quantity: 2 });
+    expect(missingSerials(s)).toHaveLength(1);
+    s = cartReducer(s, { type: "setSerials", key: "ITEM:bat-1", serials: ["EX1", "EX2"] });
+    expect(missingSerials(s)).toHaveLength(0);
+    expect(toCartBody(s).lines[0]).not.toHaveProperty("serials");
+    expect(toChargeParts(s).lines[0]).toMatchObject({ serials: ["EX1", "EX2"] });
+  });
+
+  it("sends exchanges without the display name", () => {
+    const s = cartReducer(emptyCart(), {
+      type: "setExchanges",
+      exchanges: [{ itemId: "scrap-1", name: "Old battery", quantity: 1, value: 500 }],
+    });
+    expect(exchangeTotalPaise(s)).toBe(50_000);
+    expect(toChargeParts(s).exchanges).toEqual([{ itemId: "scrap-1", quantity: 1, value: 500 }]);
   });
 });

@@ -73,6 +73,12 @@ export function BillingSettingsPage() {
               description="Sale prices are entered tax-inclusive (MRP); taxable value is back-calculated."
               {...register("pricesIncludeTax")}
             />
+            <Checkbox
+              className="sm:col-span-2"
+              label="E-invoicing (IRN)"
+              description="Show Generate e-invoice on bills to customers with a GSTIN. Turn on only if your yearly turnover makes e-invoicing compulsory and a GST provider is connected."
+              {...register("einvoiceEnabled")}
+            />
           </FormGrid>
         )}
       </SettingsCard>
@@ -164,6 +170,11 @@ export function BillingSettingsPage() {
               label="Allow negative stock"
               description="Bill items even when stock shows zero."
               {...register("allowNegativeStock")}
+            />
+            <Checkbox
+              label="Never sell above MRP"
+              description="Stop a bill when an item's price with GST is above its MRP."
+              {...register("blockAboveMrp")}
             />
           </FormGrid>
         )}

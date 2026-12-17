@@ -59,6 +59,10 @@ export class InvoiceController {
     sendSuccess(res, invoice, { message: `Invoice ${invoice.number} cancelled` });
   };
 
+  vehicleHistory = async (_req: Request, res: Response) => {
+    sendSuccess(res, await this.invoices.vehicleHistory(res.locals.auth, res.locals.query.q));
+  };
+
   setVehicleNumber = async (_req: Request, res: Response) => {
     const invoice = await this.invoices.setVehicleNumber(
       res.locals.auth,

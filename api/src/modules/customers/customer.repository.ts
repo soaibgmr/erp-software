@@ -3,7 +3,14 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { TYPES } from "../../config/ioc.types";
 import type { Paginated } from "../../common/pagination";
 import type { ICustomerRepository } from "./interfaces/icustomer.repository";
-import type { CreateCustomerData, CustomerResponseDto, ListCustomersQuery, UpdateCustomerDto } from "./customer.types";
+import { toPaise } from "@erp-software/shared";
+import type {
+  CreateCustomerData,
+  CustomerLedgerMovement,
+  CustomerResponseDto,
+  ListCustomersQuery,
+  UpdateCustomerDto,
+} from "./customer.types";
 
 const customerSelect = {
   id: true,
@@ -19,6 +26,8 @@ const customerSelect = {
   gstin: true,
   creditLimit: true,
   creditDays: true,
+  priceLevel: true,
+  commissionPercent: true,
   notes: true,
   createdAt: true,
   updatedAt: true,
@@ -26,7 +35,11 @@ const customerSelect = {
 
 type CustomerRow = Prisma.CustomerGetPayload<{ select: typeof customerSelect }>;
 
-const toDto = (row: CustomerRow): CustomerResponseDto => ({ ...row, creditLimit: row.creditLimit.toFixed(2) });
+const toDto = (row: CustomerRow): CustomerResponseDto => ({
+  ...row,
+  creditLimit: row.creditLimit.toFixed(2),
+  commissionPercent: row.commissionPercent.toFixed(2),
+});
 
 @injectable()
 export class CustomerRepository implements ICustomerRepository {
@@ -100,5 +113,38 @@ export class CustomerRepository implements ICustomerRepository {
       data: { deletedAt: new Date() },
     });
     return count > 0;
+  }
+
+  // Everything that moved the customer's dues in these branches up to `to` (inclusive, local days).
+  // Cancelled bills are left out; their receipts and refunds net to zero.
+  async ledger(branchIds: string[], customerId: string, to: string, timeZone: string): Promise<CustomerLedgerMovement[]> {
+    const day = (col: Prisma.Sql) => Prisma.sql`to_char((${col} AT TIME ZONE ${timeZone})::date, 'YYYY-MM-DD')`;
+    const rows = await this.prisma.$queryRaw<(Omit<CustomerLedgerMovement, "amountPaise"> & { amount: string; at: Date })[]>`
+      SELECT * FROM (
+        SELECT ${day(Prisma.sql`i.invoice_date`)} AS date,
+               CASE WHEN i.kind = 'OPENING_BALANCE' THEN 'OPENING_BALANCE' ELSE 'INVOICE' END AS kind,
+               i.id, i.id AS "invoiceId", i.number, i.vehicle_number AS reference, i.branch_id AS "branchId",
+               CASE WHEN i.kind = 'OPENING_BALANCE' THEN COALESCE(i.notes, 'Old dues') ELSE 'Bill' END AS description,
+               i.grand_total::text AS amount, i.invoice_date AS at
+        FROM invoices i
+        WHERE i.customer_id = ${customerId}::uuid AND i.branch_id = ANY(${branchIds}::uuid[]) AND i.status <> 'CANCELLED'
+        UNION ALL
+        SELECT ${day(Prisma.sql`p.received_at`)},
+               CASE p.kind WHEN 'REVERSAL' THEN 'PAYMENT_REVERSAL' WHEN 'REFUND' THEN 'REFUND' ELSE 'PAYMENT' END,
+               p.id, p.invoice_id, i.number, p.reference, p.branch_id,
+               CASE p.kind WHEN 'REVERSAL' THEN 'Payment reversed' WHEN 'REFUND' THEN 'Refund (' || p.mode || ')'
+                    ELSE 'Payment (' || p.mode || ')' END || COALESCE(': ' || p.note, ''),
+               (-p.amount)::text, p.received_at
+        FROM payments p JOIN invoices i ON i.id = p.invoice_id
+        WHERE i.customer_id = ${customerId}::uuid AND p.branch_id = ANY(${branchIds}::uuid[])
+        UNION ALL
+        SELECT ${day(Prisma.sql`c.created_at`)}, 'CREDIT_NOTE', c.id, c.invoice_id, c.number, i.number, c.branch_id,
+               'Credit note: ' || c.reason, (-c.total)::text, c.created_at
+        FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id
+        WHERE i.customer_id = ${customerId}::uuid AND c.branch_id = ANY(${branchIds}::uuid[])
+      ) m
+      WHERE m.date <= ${to}
+      ORDER BY m.date, m.at`;
+    return rows.map(({ amount, at: _at, ...r }) => ({ ...r, amountPaise: toPaise(amount) }));
   }
 }

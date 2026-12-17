@@ -5,9 +5,11 @@ import { Link, useNavigate, useParams } from "react-router";
 import { History, Pencil, Printer, SlidersHorizontal } from "lucide-react";
 import type { z } from "zod";
 import {
+  EXTRA_PRICE_LEVELS,
   formatINR,
   formatQty,
   ITEM_UNIT_LABELS,
+  PRICE_LEVEL_LABELS,
   STOCK_MOVEMENT_LABELS,
   stockSettingsSchema,
 } from "@erp-software/shared";
@@ -15,6 +17,7 @@ import { useAuth } from "@/app/auth";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
+import { vehicleLabel } from "../components/vehicle-label";
 import { DescriptionList, PageHeader } from "@/components/ui/Controls";
 import { DataTable, Pagination, type Column } from "@/components/ui/DataTable";
 import { Field, Input } from "@/components/ui/Field";
@@ -23,10 +26,11 @@ import { ConfirmDialog, Modal } from "@/components/ui/Modal";
 import { EmptyState, ErrorBanner, Skeleton } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
 import type { ItemDetail, ItemStock, LedgerEntry } from "@/lib/types";
-import { applyServerErrors, errorMessage, formatDateTime } from "@/lib/utils";
+import { applyServerErrors, errorMessage, formatDate, formatDateTime } from "@/lib/utils";
 import { useDeleteItem, useItem, useLedger, useUpdateStockSettings } from "../api";
 import { SignedQty, StockBadge } from "../components/common";
 import { qtyWithUnit } from "../components/format";
+import { ItemSerialsCard } from "@/features/warranty/ItemSerialsCard";
 
 const refLink = (e: LedgerEntry) => {
   if (!e.refNo) return <span className="text-muted">—</span>;
@@ -198,10 +202,44 @@ export function ItemDetailPage() {
                     label: "MRP",
                     value: item.mrp && <span className="tabular">{formatINR(item.mrp, { exact: true })}</span>,
                   },
-                  {
-                    label: "Purchase price",
-                    value: <span className="tabular">{formatINR(item.purchasePrice, { exact: true })}</span>,
-                  },
+                  // Cost figures only for users with cost.view (the API leaves them out otherwise).
+                  ...(can("cost.view")
+                    ? [
+                        {
+                          label: "Average cost",
+                          value: item.avgCost ? (
+                            <span className="tabular">{formatINR(item.avgCost, { exact: true })}</span>
+                          ) : (
+                            <span className="text-muted">No purchase bill yet</span>
+                          ),
+                        },
+                        {
+                          label: "Last purchase rate",
+                          value: item.lastPurchaseRate && (
+                            <span className="tabular">
+                              {formatINR(item.lastPurchaseRate, { exact: true })}
+                              {item.lastPurchasedAt && (
+                                <span className="text-slate"> · {formatDate(item.lastPurchasedAt)}</span>
+                              )}
+                            </span>
+                          ),
+                        },
+                        {
+                          label: "Purchase price (typed)",
+                          value: item.purchasePrice && (
+                            <span className="tabular">{formatINR(item.purchasePrice, { exact: true })}</span>
+                          ),
+                        },
+                        {
+                          label: "Margin",
+                          value: item.marginPercent && (
+                            <span className={Number(item.marginPercent) < 0 ? "text-danger tabular" : "tabular"}>
+                              {item.marginPercent}% on the price before GST
+                            </span>
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     label: "Barcodes",
                     value: item.barcodes.length ? (
@@ -213,9 +251,71 @@ export function ItemDetailPage() {
                   {
                     label: "Fits vehicles",
                     value: item.compatibleModels.length
-                      ? item.compatibleModels.map((m) => `${m.makeName} ${m.name}`).join(", ")
+                      ? item.compatibleModels.map((m) => vehicleLabel(m)).join(", ")
                       : null,
                   },
+                  {
+                    label: "Customer prices",
+                    value:
+                      EXTRA_PRICE_LEVELS.some((l) => item.levelPrices[l]) || item.qtyBreaks.length ? (
+                        <span className="flex flex-col gap-0.5">
+                          {EXTRA_PRICE_LEVELS.filter((l) => item.levelPrices[l]).map((l) => (
+                            <span key={l}>
+                              {PRICE_LEVEL_LABELS[l]}: {formatINR(item.levelPrices[l]!, { exact: true })}
+                            </span>
+                          ))}
+                          {item.qtyBreaks.map((b) => (
+                            <span key={b.minQty}>
+                              {formatQty(b.minQty)} {item.unit} or more: {formatINR(b.price, { exact: true })} each
+                            </span>
+                          ))}
+                        </span>
+                      ) : null,
+                  },
+                  {
+                    label: "Other part numbers",
+                    value: item.partNumbers.length ? (
+                      <span className="font-mono">
+                        {item.partNumbers
+                          .map(
+                            (p) =>
+                              `${p.number}${p.brandName ? ` (${p.brandName})` : ""}${p.kind === "SUPERSEDED" ? " old" : ""}`,
+                          )
+                          .join(", ")}
+                      </span>
+                    ) : null,
+                  },
+                  {
+                    label: "Alternate parts",
+                    value: item.alternates.length ? (
+                      <span className="flex flex-col gap-1">
+                        {item.alternates.map((a) => (
+                          <Link key={a.id} to={`/inventory/items/${a.id}`} className="text-navy-700 hover:underline">
+                            {a.name} <span className="font-mono text-helper text-slate">{a.sku}</span>
+                            {a.available !== null && (
+                              <span className={Number(a.available) > 0 ? "text-success" : "text-slate"}>
+                                {" "}
+                                · {Number(a.available) > 0 ? `${formatQty(a.available)} in stock` : "out of stock"}
+                              </span>
+                            )}
+                          </Link>
+                        ))}
+                      </span>
+                    ) : null,
+                  },
+                  {
+                    label: "Warranty",
+                    value:
+                      item.trackSerials || item.warrantyMonths > 0
+                        ? [
+                            item.warrantyMonths > 0 ? `${item.warrantyMonths} months` : "No warranty",
+                            item.trackSerials ? "serial numbers tracked" : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : null,
+                  },
+                  ...(item.isScrap ? [{ label: "Scrap item", value: "Old part taken back in exchange" }] : []),
                   { label: "Description", value: item.description },
                 ]}
               />
@@ -275,6 +375,8 @@ export function ItemDetailPage() {
               )}
             </CardBody>
           </Card>
+
+          {item.trackSerials && <ItemSerialsCard itemId={item.id} itemName={item.name} />}
 
           {item.stockByBranch.length > 1 && (
             <Card>

@@ -47,6 +47,7 @@ Fill this in as you go (keep it private, it holds passwords; don't commit it).
 | Vercel API Project ID (`VERCEL_PROJECT_ID_API`) | Step 5 | |
 | Vercel UI Project ID (`VERCEL_PROJECT_ID_UI`) | Step 5 | |
 | Vercel token (`VERCEL_TOKEN`) | Step 5 | |
+| `BACKUP_PASSPHRASE` (live only; generate with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`, keep it: it opens CI's pre-migration backups) | Step 7 | |
 | New production API URL | Step 5 | `https://<new-api>.vercel.app` |
 | New production UI URL | Step 5 | `https://<new-ui>.vercel.app` |
 | New staging API URL (alias) | Step 5 | `https://<new-api>-staging.vercel.app` |
@@ -58,6 +59,7 @@ Fill this in as you go (keep it private, it holds passwords; don't commit it).
 
 1. **Create the new accounts** (or get invited to them): GitHub, Vercel, Supabase.
 2. **Vercel plan:** the Hobby (free) plan is for non-commercial use only and has lower limits. This app sells to shops and its API uses `maxDuration: 300` and region `bom1` (`api/vercel.json`), so use **Vercel Pro** for the new team.
+   **Supabase plan:** put the new **live** project on **Pro** and turn on **Point-in-Time Recovery** (Project Settings → Add-ons). It is the main backup of the shops' bills (`docs/BACKUP_AND_RESTORE.md`). Staging can stay free.
 3. **Tools on your PC:**
    - git, Node.js 22.12 or newer (`node -v`)
    - Vercel CLI: `npm i -g vercel`
@@ -275,13 +277,14 @@ New repo → **Settings → Environments → New environment**:
      | `VERCEL_ORG_ID` | the team ID |
      | `VERCEL_PROJECT_ID_API` | the API project ID |
      | `VERCEL_PROJECT_ID_UI` | the UI project ID |
+     | `BACKUP_PASSPHRASE` | the passphrase from the table above; CI uses it to encrypt the backup it takes before each live migration |
 2. **`staging`**
    - Deployment branches: **Selected branches → `dev`**
-   - Same five secrets, but `DIRECT_URL` = **new staging** session pooler URL. The Vercel token and IDs are the same values as production.
+   - The first five secrets (no `BACKUP_PASSPHRASE`), but `DIRECT_URL` = **new staging** session pooler URL. The Vercel token and IDs are the same values as production.
 
 The names must be exactly these: `.github/workflows/ci.yml` reads them. Keeping the live `DIRECT_URL` only in `production` means the `dev` branch can never migrate the live database.
 
-✅ Check: two environments, five secrets each, branch rules set.
+✅ Check: two environments (`production` with six secrets, `staging` with five), branch rules set.
 
 ---
 

@@ -27,9 +27,7 @@ function OrderListModal({ target, onClose }: { target: OrderListTarget; onClose:
   const update = useUpdateOrderListItem();
   const editing: OrderListItem | null = "row" in target ? target.row : null;
   const [picked, setPicked] = useState<{ id: string; name: string; sku: string } | null>(() =>
-    "row" in target
-      ? { id: target.row.itemId, name: target.row.name, sku: target.row.sku }
-      : (target.item ?? null),
+    "row" in target ? { id: target.row.itemId, name: target.row.name, sku: target.row.sku } : (target.item ?? null),
   );
   const {
     register,

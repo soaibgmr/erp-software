@@ -1,4 +1,4 @@
-import type { HsnSacKind } from "@erp-software/shared";
+import type { FuelType, HsnSacKind, VehicleType } from "@erp-software/shared";
 
 // The small masters behind item and vehicle forms. They share one module because they share
 // one shape: name-like key unique among active rows, soft delete, list without pagination.
@@ -37,6 +37,19 @@ export interface VehicleModelDto {
   makeId: string;
   makeName: string;
   name: string;
+  variant: string | null;
+  vehicleType: VehicleType | null;
+  fuelType: FuelType | null;
+  yearFrom: number | null;
+  yearTo: number | null;
+  itemCount: number;
+}
+
+export interface VehicleImportResult {
+  makesAdded: number;
+  modelsAdded: number;
+  skipped: number;
+  errors: { row: number; message: string }[];
 }
 
 export type CatalogDto = CategoryDto | BrandDto | HsnSacDto | VehicleMakeDto | VehicleModelDto;
@@ -44,6 +57,7 @@ export type CatalogDto = CategoryDto | BrandDto | HsnSacDto | VehicleMakeDto | V
 export interface ListCatalogQuery {
   search?: string;
   makeId?: string;
+  vehicleType?: VehicleType;
 }
 
 export type CatalogInput = Record<string, unknown>;

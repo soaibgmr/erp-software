@@ -16,7 +16,9 @@ export const vehicleNumberSchema = z
 // ---------- Payments ----------
 
 // How money actually moves. "Credit" at the POS is not a payment: it is the unpaid balance.
-export const PAYMENT_METHODS = ["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"] as const;
+// EXCHANGE: an old part (battery) taken back at the counter, worth part of the bill. It is only
+// created by the charge's `exchanges`, never typed in as a payment.
+export const PAYMENT_METHODS = ["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE", "EXCHANGE"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
@@ -25,7 +27,11 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   CARD: "Card",
   BANK_TRANSFER: "Bank transfer",
   CHEQUE: "Cheque",
+  EXCHANGE: "Old part exchange",
 };
+
+// Money that can be received or refunded by hand (everything but an exchange).
+export const MONEY_PAYMENT_METHODS = ["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"] as const satisfies readonly PaymentMethod[];
 
 // Counter payments at the POS (bank transfer / cheque are recorded later against the invoice).
 export const POS_PAYMENT_METHODS = ["CASH", "UPI", "CARD"] as const satisfies readonly PaymentMethod[];
@@ -34,7 +40,7 @@ const positiveMoney = moneySchema.refine((v) => v > 0, "Must be more than 0");
 
 export const paymentInputSchema = z
   .strictObject({
-    mode: z.enum(PAYMENT_METHODS),
+    mode: z.enum(MONEY_PAYMENT_METHODS),
     amount: positiveMoney,
     // Cash handed over; change = tendered − amount.
     tendered: moneySchema.nullable().optional(),
@@ -49,7 +55,7 @@ export const paymentInputSchema = z
 export type PaymentInput = z.output<typeof paymentInputSchema>;
 
 export const paymentCreateSchema = z.strictObject({
-  mode: z.enum(PAYMENT_METHODS),
+  mode: z.enum(MONEY_PAYMENT_METHODS),
   amount: positiveMoney,
   reference: optionalText(60),
   note: optionalText(200),
@@ -59,6 +65,27 @@ export type PaymentCreate = z.output<typeof paymentCreateSchema>;
 export const paymentReverseSchema = z.strictObject({ reason: requiredText(200) });
 
 // ---------- Cart / invoice ----------
+
+// Battery / part serial: letters, digits, "-" and "/", stored uppercase without spaces.
+export const serialNumberSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase().replace(/\s+/g, ""))
+  .pipe(
+    z
+      .string()
+      .min(1, "Enter the serial number")
+      .max(40, "At most 40 characters")
+      .regex(/^[A-Z0-9][A-Z0-9\-/]*$/, "Letters, digits, - and / only"),
+  );
+
+// An old part taken back at the counter (old-battery exchange): a scrap item, how many and their value.
+export const exchangeInputSchema = z.strictObject({
+  itemId: z.uuid(),
+  quantity: positiveQuantitySchema,
+  value: positiveMoney,
+});
+export type ExchangeInput = z.output<typeof exchangeInputSchema>;
 
 export const BILL_DISCOUNT_TYPES = ["AMOUNT", "PERCENT"] as const;
 
@@ -79,6 +106,12 @@ export const cartLineSchema = z.discriminatedUnion("kind", [
     // The unit the customer buys in (wire in feet while the item is stocked in metres). Omitted = the item's unit.
     unit: z.enum(ITEM_UNITS).optional(),
     discount: lineDiscount,
+    // Serial numbers of the units sold (items that track serials: one per unit).
+    serials: z
+      .array(serialNumberSchema)
+      .max(200)
+      .refine((s) => new Set(s).size === s.length, "The same serial number is entered twice")
+      .optional(),
   }),
   z.strictObject({
     kind: z.literal("LABOUR"),
@@ -113,6 +146,10 @@ export const invoiceCreateSchema = z.strictObject({
   payments: z.array(paymentInputSchema).max(5).default([]),
   notes: optionalText(300),
   vehicleNumber: vehicleNumberSchema,
+  // The mechanic / garage who sent the customer; earns their commission on this bill.
+  referredById: z.uuid().nullable().optional(),
+  // Old parts (batteries) taken back: their value counts as paid, they go into scrap stock.
+  exchanges: z.array(exchangeInputSchema).max(10).optional(),
   // The total the cashier saw; the charge is refused (409) if server prices differ.
   expectedTotal: moneySchema.optional(),
   heldCartId: z.uuid().optional(),
@@ -169,7 +206,7 @@ export const creditNoteCreateSchema = z.strictObject({
     .max(200)
     .refine((ls) => new Set(ls.map((l) => l.invoiceLineId)).size === ls.length, "Each line can appear only once"),
   // How money is returned when the customer has paid more than the reduced total.
-  refundMode: z.enum(PAYMENT_METHODS).default("CASH"),
+  refundMode: z.enum(MONEY_PAYMENT_METHODS).default("CASH"),
 });
 export type CreditNoteCreate = z.output<typeof creditNoteCreateSchema>;
 
@@ -181,9 +218,25 @@ export const shiftOpenSchema = z.strictObject({
 });
 export type ShiftOpen = z.output<typeof shiftOpenSchema>;
 
+// Notes and coins counted in the drawer at shift close (₹ value → how many).
+export const CASH_DENOMINATIONS = [500, 200, 100, 50, 20, 10, 5, 2, 1] as const;
+export type CashDenomination = (typeof CASH_DENOMINATIONS)[number];
+export type CashNotes = Partial<Record<`${CashDenomination}`, number>>;
+
+// Total in paise of a notes count.
+export const cashNotesTotalPaise = (notes: CashNotes) =>
+  CASH_DENOMINATIONS.reduce((sum, d) => sum + d * 100 * (notes[`${d}`] ?? 0), 0);
+
+const cashNotesSchema = z.partialRecord(
+  z.enum(CASH_DENOMINATIONS.map(String) as [`${CashDenomination}`, ...`${CashDenomination}`[]]),
+  z.coerce.number().int("Whole numbers only").min(0, "Can't be negative").max(100_000),
+);
+
 export const shiftCloseSchema = z.strictObject({
   // Counted per method at close; methods not counted are taken as 0.
-  counted: z.partialRecord(z.enum(PAYMENT_METHODS), moneySchema).default({}),
+  counted: z.partialRecord(z.enum(MONEY_PAYMENT_METHODS), moneySchema).default({}),
+  // Optional count by notes and coins; when given, the cash counted is their total.
+  cashNotes: cashNotesSchema.optional(),
   note: optionalText(300),
 });
 export type ShiftClose = z.output<typeof shiftCloseSchema>;
@@ -196,6 +249,7 @@ export const heldCartCreateSchema = z.strictObject({
   lines: cartLines,
   billDiscount: billDiscountSchema.nullable().optional(),
   vehicleNumber: vehicleNumberSchema,
+  referredById: z.uuid().nullable().optional(),
 });
 export type HeldCartCreate = z.output<typeof heldCartCreateSchema>;
 

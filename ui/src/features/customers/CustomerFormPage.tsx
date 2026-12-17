@@ -8,7 +8,11 @@ import {
   CUSTOMER_TYPES,
   checkGstin,
   customerCreateSchema,
+  DEFAULT_PRICE_LEVEL,
   INDIAN_STATES,
+  PRICE_LEVEL_LABELS,
+  PRICE_LEVELS,
+  type CustomerType,
 } from "@erp-software/shared";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
@@ -36,6 +40,8 @@ const emptyForm: FormInput = {
   gstin: "",
   creditLimit: "0",
   creditDays: "0",
+  priceLevel: "RETAIL",
+  commissionPercent: "0",
   notes: "",
 };
 
@@ -52,6 +58,8 @@ const toForm = (c: Customer): FormInput => ({
   gstin: c.gstin ?? "",
   creditLimit: c.creditLimit,
   creditDays: String(c.creditDays),
+  priceLevel: c.priceLevel,
+  commissionPercent: c.commissionPercent,
   notes: c.notes ?? "",
 });
 
@@ -145,7 +153,17 @@ export function CustomerFormPage() {
                 </Field>
                 <Field label="Customer type" error={errors.type?.message}>
                   {(p) => (
-                    <Select {...p} {...register("type")}>
+                    <Select
+                      {...p}
+                      {...register("type", {
+                        // A new type brings its usual price level; only mechanics earn commission.
+                        onChange: (e: { target: { value: string } }) => {
+                          const t = e.target.value as CustomerType;
+                          setValue("priceLevel", DEFAULT_PRICE_LEVEL[t], { shouldDirty: true });
+                          if (t !== "MECHANIC") setValue("commissionPercent", "0", { shouldDirty: true });
+                        },
+                      })}
+                    >
                       {CUSTOMER_TYPES.map((t) => (
                         <option key={t} value={t}>
                           {CUSTOMER_TYPE_LABELS[t]}
@@ -251,6 +269,46 @@ export function CustomerFormPage() {
                   />
                 )}
               </Field>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader title="Pricing" subtitle="Which price this customer pays at the counter." />
+            <CardBody className="space-y-4">
+              <Field
+                label="Price level"
+                error={errors.priceLevel?.message}
+                helper="Items without a price for this level are sold at the sale price."
+              >
+                {(p) => (
+                  <Select {...p} {...register("priceLevel")}>
+                    {PRICE_LEVELS.map((l) => (
+                      <option key={l} value={l}>
+                        {PRICE_LEVEL_LABELS[l]}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              {type === "MECHANIC" && (
+                <Field
+                  label="Commission on referred bills"
+                  error={errors.commissionPercent?.message}
+                  helper="Earned on bills of customers this mechanic sends, on the value before GST."
+                >
+                  {(p) => (
+                    <Input
+                      {...p}
+                      type="number"
+                      min={0}
+                      max={50}
+                      step="0.01"
+                      align="right"
+                      suffix="%"
+                      {...register("commissionPercent")}
+                    />
+                  )}
+                </Field>
+              )}
             </CardBody>
           </Card>
           <Card>

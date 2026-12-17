@@ -5,6 +5,8 @@ import {
   milliToDecimal,
   placeOfSupplyFor,
   priceCart,
+  priceWithTax,
+  resolveUnitPrice,
   rateInUnit,
   supplyTypeFor,
   toMilli,
@@ -51,6 +53,8 @@ export class CartPricer implements ICartPricer {
       creditDays: c.creditDays,
       outstanding: rupees(outstanding),
       availableCredit: rupees(Math.max(limit - outstanding, 0)),
+      priceLevel: c.priceLevel,
+      commissionPercent: c.commissionPercent,
     };
   }
 
@@ -73,6 +77,7 @@ export class CartPricer implements ICartPricer {
 
     // Resolve every line to master data; unknown or inactive lines are field errors on that line.
     const issues: { path: string; message: string }[] = [];
+    const mrpIssues: { line: number; message: string }[] = [];
     const resolved = input.lines.map((l, i) => {
       if (l.kind === "ITEM") {
         const item = itemById.get(l.itemId);
@@ -84,6 +89,23 @@ export class CartPricer implements ICartPricer {
         if (item && unit && !canSellIn(item.unit, unit))
           issues.push({ path: `lines.${i}.unit`, message: `${item.name} can't be sold in ${unit}` });
         if (!item || !unit || !canSellIn(item.unit, unit)) return null;
+        const serials = l.serials ?? [];
+        if (serials.length && !item.trackSerials)
+          issues.push({ path: `lines.${i}.serials`, message: `${item.name} doesn't track serial numbers` });
+        else if (serials.length > l.quantity)
+          issues.push({ path: `lines.${i}.serials`, message: `More serial numbers than the ${l.quantity} units sold` });
+        // The customer's price level, then any quantity price (quantity counted in the item's unit).
+        const stockQuantity = convertQuantity(l.quantity, unit, item.unit);
+        const unitPrice = resolveUnitPrice(item, customer?.priceLevel, stockQuantity).price;
+        if (
+          pos.blockAboveMrp &&
+          item.mrp != null &&
+          item.mrp > 0 &&
+          priceWithTax(unitPrice, item.gstRate, item.taxInclusive) > item.mrp + 0.004
+        ) {
+          // Not a hard error for the quote: the POS shows it, and the charge refuses it.
+          mrpIssues.push({ line: i, message: `${item.name}: price with GST is above the MRP ₹${item.mrp.toFixed(2)}` });
+        }
         return {
           kind: "ITEM" as const,
           itemId: item.id,
@@ -92,7 +114,7 @@ export class CartPricer implements ICartPricer {
           sku: item.sku,
           hsnSac: item.hsnCode,
           unit,
-          rate: rateInUnit(item.salePrice, item.unit, unit),
+          rate: rateInUnit(unitPrice, item.unit, unit),
           gstRate: item.gstRate,
           taxInclusive: item.taxInclusive,
           unitCost: item.purchasePrice == null ? null : rateInUnit(item.purchasePrice, item.unit, unit),
@@ -100,9 +122,12 @@ export class CartPricer implements ICartPricer {
           quantity: l.quantity,
           discount: l.discount,
           stockUnit: item.unit as string,
-          stockQuantity: convertQuantity(l.quantity, unit, item.unit),
+          stockQuantity,
           stockUnitCost: item.purchasePrice,
-          itemRate: item.salePrice as number | null,
+          itemRate: unitPrice as number | null,
+          trackSerials: item.trackSerials,
+          serials,
+          warrantyMonths: item.warrantyMonths,
         };
       }
       const svc = labourById.get(l.labourServiceId);
@@ -128,6 +153,9 @@ export class CartPricer implements ICartPricer {
           stockQuantity: l.quantity,
           stockUnitCost: null,
           itemRate: null,
+          trackSerials: false,
+          serials: [] as string[],
+          warrantyMonths: 0,
         }
       );
     });
@@ -164,6 +192,9 @@ export class CartPricer implements ICartPricer {
         igstPaise: p.igstPaise,
         totalPaise: p.totalPaise,
         available: l.available,
+        trackSerials: l.trackSerials,
+        serials: l.serials,
+        warrantyMonths: l.warrantyMonths,
       };
     });
 
@@ -209,7 +240,7 @@ export class CartPricer implements ICartPricer {
       maxDiscountPercent,
       needsDiscountApproval:
         priced.discountBasisPoints > Math.round(maxDiscountPercent * 100) && !hasPermission(auth, "discount.override"),
-      issues: priced.issues,
+      issues: [...mrpIssues, ...priced.issues],
     };
 
     return {

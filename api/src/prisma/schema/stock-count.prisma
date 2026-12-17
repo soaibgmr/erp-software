@@ -1,0 +1,51 @@
+// Stock audit: a count of one branch's shelf (whole branch, one category or one rack).
+// expected_qty is on hand when the count started; posting adds one stock adjustment with
+// counted − expected for every counted line, so sales made while counting are kept.
+
+enum StockCountStatus {
+  COUNTING
+  POSTED
+  CANCELLED
+
+  @@map("stock_count_status")
+}
+
+model StockCount {
+  id           String           @id @default(uuid()) @db.Uuid
+  branchId     String           @map("branch_id") @db.Uuid
+  number       String           @db.VarChar(30)
+  status       StockCountStatus @default(COUNTING)
+  categoryId   String?          @map("category_id") @db.Uuid
+  binPrefix    String?          @map("bin_prefix") @db.VarChar(40)
+  note         String?          @db.VarChar(300)
+  adjustmentId String?          @map("adjustment_id") @db.Uuid
+  createdById  String?          @map("created_by_id") @db.Uuid
+  postedById   String?          @map("posted_by_id") @db.Uuid
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  postedAt     DateTime?        @map("posted_at") @db.Timestamptz(3)
+  cancelledAt  DateTime?        @map("cancelled_at") @db.Timestamptz(3)
+  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch Branch           @relation(fields: [branchId], references: [id])
+  lines  StockCountLine[]
+
+  @@unique([branchId, number])
+  @@index([branchId, status])
+  @@map("stock_counts")
+}
+
+model StockCountLine {
+  id          String    @id @default(uuid()) @db.Uuid
+  countId     String    @map("count_id") @db.Uuid
+  itemId      String    @map("item_id") @db.Uuid
+  binLocation String?   @map("bin_location") @db.VarChar(40)
+  expectedQty Decimal   @map("expected_qty") @db.Decimal(12, 3)
+  countedQty  Decimal?  @map("counted_qty") @db.Decimal(12, 3)
+  countedAt   DateTime? @map("counted_at") @db.Timestamptz(3)
+
+  count StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  item  Item       @relation(fields: [itemId], references: [id])
+
+  @@unique([countId, itemId])
+  @@map("stock_count_lines")
+}

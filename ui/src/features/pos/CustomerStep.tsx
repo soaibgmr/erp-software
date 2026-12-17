@@ -1,6 +1,7 @@
 import { useState, type Ref } from "react";
 import { ArrowRight } from "lucide-react";
 import { loginIdentifierSchema } from "@erp-software/shared";
+import { useAuth } from "@/app/auth";
 import { Button } from "@/components/ui/Button";
 import { Field, Input } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
@@ -8,6 +9,7 @@ import { useSaveCustomer } from "@/features/customers/api";
 import { api, ApiError } from "@/lib/api-client";
 import type { Customer, CustomerCredit } from "@/lib/types";
 import { errorMessage } from "@/lib/utils";
+import { findOfflineCustomer, rememberCustomer } from "./offline-store";
 
 // Step 1 of every bill, on its own screen: who is the customer? Mobile number or email, then OK.
 // A new customer is added right here (name + mobile). The billing screen opens once someone is attached.
@@ -26,13 +28,17 @@ export function CustomerStep({
   reprint?: { number: string; onPrint: () => void };
 }) {
   const toast = useToast();
+  const { branch } = useAuth();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ mobile: string; email: string } | null>(null);
 
-  const attachById = async (id: string) => {
-    onAttach(await api.get<CustomerCredit>(`/invoices/customer-credit/${id}`));
+  const attachById = async (id: string, identifier?: string) => {
+    const credit = await api.get<CustomerCredit>(`/invoices/customer-credit/${id}`);
+    // Kept on this computer so the same customer can be billed when the internet drops.
+    if (branch && identifier) void rememberCustomer(branch.id, identifier, credit);
+    onAttach(credit);
   };
 
   const find = async () => {
@@ -45,9 +51,23 @@ export function CustomerStep({
     setError(null);
     try {
       const found = await api.get<Customer | null>("/customers/lookup", { q: check.data });
-      if (found) await attachById(found.id);
+      if (found) await attachById(found.id, check.data);
       else setAdding(check.data.includes("@") ? { mobile: "", email: check.data } : { mobile: check.data, email: "" });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "NETWORK" && branch) {
+        const saved = await findOfflineCustomer(branch.id, check.data);
+        if (saved) {
+          toast({ message: `No internet: billing ${saved.name} from the details saved on this computer.` });
+          onAttach(saved);
+          return;
+        }
+        toast({
+          message:
+            "No internet, and this customer isn't saved on this computer yet. Bill them when the internet is back.",
+          tone: "error",
+        });
+        return;
+      }
       toast({ message: errorMessage(err), tone: "error" });
     } finally {
       setBusy(false);

@@ -2,8 +2,10 @@ import { inject, injectable } from "inversify";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { toMilli, toPaise, type InvoiceStatus, type PaymentMethod } from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
+import { toEdocDto } from "../e-invoice/edoc.mapper";
 import type { Paginated } from "../../common/pagination";
 import type { Db } from "../../common/prisma-types";
+import { toDateOnly } from "../../common/date-only";
 import { loadUserNames, type UserRef } from "../../common/user-names";
 import type { IInvoiceRepository } from "./interfaces/iinvoice.repository";
 import type {
@@ -21,6 +23,7 @@ import type {
   SaleItemRow,
   SaleLabourRow,
   StoredInvoiceStatus,
+  VehicleHistoryBillDto,
 } from "./invoice.types";
 
 type Dec = Prisma.Decimal;
@@ -97,8 +100,15 @@ export class InvoiceRepository implements IInvoiceRepository {
         gstRate: true,
         salePrice: true,
         purchasePrice: true,
+        avgCost: true,
         taxInclusive: true,
         isActive: true,
+        mrp: true,
+        trackSerials: true,
+        warrantyMonths: true,
+        isScrap: true,
+        levelPrices: { select: { level: true, price: true } },
+        qtyBreaks: { select: { minQty: true, price: true }, orderBy: { minQty: "asc" } },
         stock: { where: { branchId }, select: { onHand: true, reserved: true } },
       },
     });
@@ -110,9 +120,16 @@ export class InvoiceRepository implements IInvoiceRepository {
       hsnCode: r.hsnCode,
       gstRate: Number(r.gstRate),
       salePrice: Number(r.salePrice),
-      purchasePrice: Number(r.purchasePrice),
+      // Cost at sale: the moving average from purchase bills, else the price typed on the item.
+      purchasePrice: Number((r.avgCost ?? r.purchasePrice).toFixed(2)),
       taxInclusive: r.taxInclusive,
       isActive: r.isActive,
+      mrp: r.mrp == null ? null : Number(r.mrp),
+      trackSerials: r.trackSerials,
+      warrantyMonths: r.warrantyMonths,
+      isScrap: r.isScrap,
+      levelPrices: Object.fromEntries(r.levelPrices.map((p) => [p.level, Number(p.price)])),
+      qtyBreaks: r.qtyBreaks.map((b) => ({ minQty: Number(b.minQty), price: Number(b.price) })),
       available: r.stock[0]
         ? (toMilli(r.stock[0].onHand.toString()) - toMilli(r.stock[0].reserved.toString())) / 1000
         : null,
@@ -156,9 +173,17 @@ export class InvoiceRepository implements IInvoiceRepository {
       where: { id },
       include: {
         branch: { select: { id: true, code: true, name: true } },
+        referredBy: { select: { id: true, name: true, mobile: true } },
         lines: { orderBy: { lineNo: "asc" } },
         payments: { orderBy: { receivedAt: "asc" } },
         creditNotes: { orderBy: { createdAt: "asc" } },
+        exchanges: { orderBy: { id: "asc" } },
+        edoc: true,
+        serials: {
+          where: { invoiceLineId: { not: null } },
+          select: { invoiceLineId: true, serial: true, warrantyUntil: true },
+          orderBy: { serial: "asc" },
+        },
         _count: { select: { lines: true } },
       },
     });
@@ -172,6 +197,17 @@ export class InvoiceRepository implements IInvoiceRepository {
       ...r.payments.map((p) => p.createdById),
     ]);
     const user = (id: string | null): UserRef | null => (id && users.get(id)) || null;
+    // Shelf/bin of each item in the bill's branch, for the pick list.
+    const itemIds = r.lines.flatMap((l) => (l.itemId ? [l.itemId] : []));
+    const bins = new Map(
+      (itemIds.length
+        ? await this.prisma.branchStock.findMany({
+            where: { branchId: r.branchId, itemId: { in: itemIds } },
+            select: { itemId: true, binLocation: true },
+          })
+        : []
+      ).map((b) => [b.itemId, b.binLocation]),
+    );
     const reversedIds = new Set(r.payments.flatMap((p) => (p.reversesPaymentId ? [p.reversesPaymentId] : [])));
 
     const payments: PaymentDto[] = r.payments.map((p) => ({
@@ -208,6 +244,8 @@ export class InvoiceRepository implements IInvoiceRepository {
       igstTotal: m2(r.igstTotal),
       roundOff: m2(r.roundOff),
       notes: r.notes,
+      referredBy: r.referredBy,
+      referralCommissionPercent: money(r.referralCommissionPercent),
       shiftId: r.shiftId,
       createdBy: user(r.createdById),
       cancelledAt: r.cancelledAt,
@@ -237,7 +275,18 @@ export class InvoiceRepository implements IInvoiceRepository {
         total: m2(l.total),
         returnedQty: l.returnedQty.toFixed(3),
         stockUnit: l.stockUnit,
+        binLocation: (l.itemId && bins.get(l.itemId)) || null,
+        serials: r.serials
+          .filter((s) => s.invoiceLineId === l.id)
+          .map((s) => ({ serial: s.serial, warrantyUntil: toDateOnly(s.warrantyUntil) })),
       })),
+      exchanges: r.exchanges.map((e) => ({
+        itemId: e.itemId,
+        description: e.description,
+        quantity: e.quantity.toFixed(3),
+        value: m2(e.value),
+      })),
+      edoc: toEdocDto(r.edoc),
       payments,
       creditNotes: r.creditNotes.map((c) => ({
         id: c.id,
@@ -334,6 +383,82 @@ export class InvoiceRepository implements IInvoiceRepository {
       where: { id },
       data: { status: "CANCELLED", cancelledAt: new Date(), cancelledById: userId, cancelReason: reason },
     });
+  }
+
+  async vehicleHistory(branchIds: string[], q: string): Promise<VehicleHistoryBillDto[]> {
+    const rows = await this.prisma.invoice.findMany({
+      where: { branchId: { in: branchIds }, kind: "SALE", vehicleNumber: { contains: q } },
+      orderBy: { invoiceDate: "desc" },
+      take: 100,
+      select: {
+        id: true,
+        number: true,
+        invoiceDate: true,
+        vehicleNumber: true,
+        customerId: true,
+        customerName: true,
+        customerMobile: true,
+        status: true,
+        dueDate: true,
+        grandTotal: true,
+        branch: { select: { id: true, code: true, name: true } },
+        lines: {
+          orderBy: { lineNo: "asc" },
+          select: { description: true, sku: true, quantity: true, unit: true, total: true },
+        },
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      invoiceDate: r.invoiceDate,
+      branch: r.branch,
+      vehicleNumber: r.vehicleNumber ?? "",
+      customerId: r.customerId,
+      customerName: r.customerName,
+      customerMobile: r.customerMobile,
+      status: displayStatus(r.status, r.dueDate),
+      grandTotal: m2(r.grandTotal),
+      lines: r.lines.map((l) => ({
+        description: l.description,
+        sku: l.sku,
+        quantity: l.quantity.toFixed(3),
+        unit: l.unit,
+        total: m2(l.total),
+      })),
+    }));
+  }
+
+  lineIds(db: Db, invoiceId: string) {
+    return db.invoiceLine.findMany({ where: { invoiceId }, select: { id: true, lineNo: true }, orderBy: { lineNo: "asc" } });
+  }
+
+  async createExchanges(
+    db: Db,
+    rows: { invoiceId: string; itemId: string; description: string; quantity: string; value: string }[],
+  ) {
+    await db.invoiceExchange.createMany({ data: rows });
+  }
+
+  async returnSerialsToStock(db: Db, invoiceId: string, branchId: string, lineIds?: string[]) {
+    const { count } = await db.itemSerial.updateMany({
+      where: { invoiceId, status: "SOLD", ...(lineIds && { invoiceLineId: { in: lineIds } }) },
+      data: {
+        status: "IN_STOCK",
+        branchId,
+        invoiceId: null,
+        invoiceLineId: null,
+        customerId: null,
+        soldAt: null,
+        warrantyUntil: null,
+      },
+    });
+    return count;
+  }
+
+  async findExchanges(db: Db, invoiceId: string) {
+    const rows = await db.invoiceExchange.findMany({ where: { invoiceId }, orderBy: { id: "asc" } });
+    return rows.map((r) => ({ itemId: r.itemId, description: r.description, quantity: Number(r.quantity), value: m2(r.value) }));
   }
 
   async setVehicleNumber(id: string, vehicleNumber: string | null) {

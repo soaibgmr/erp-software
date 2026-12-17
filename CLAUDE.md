@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-ERP Software: POS billing, customers' dues, inventory and GST reports for multi-branch automobile parts shops in India. Workshop/job cards and purchasing (suppliers, purchase orders, goods receipts, supplier bills, payables) were deliberately removed; don't add them back without asking. The **Order list** (Inventory → Order list: items added when they run out, or by hand; print / Excel) is back since 2026-12-15, deliberately without suppliers or purchase orders. An npm-workspaces monorepo:
+ERP Software: POS billing, customers' dues, inventory and GST reports for multi-branch automobile parts shops in India. Workshop/job cards were deliberately removed; don't add them back without asking. **Purchasing is back** (owner's decision, 2026-12-16; it had been removed on 2026-11-10): suppliers, purchase bills, debit notes, supplier payments and ledger, purchase orders, average cost and the purchase/ITC/profit reports (`features/purchases`, API modules `suppliers`, `purchases`, `purchase-orders`). The **Order list** (Inventory → Order list: items added when they run out, or by hand; print / Excel) feeds purchase orders through **Create purchase order**. **E-invoice (IRN) and e-way bill** (`api/src/modules/e-invoice`, UI `features/einvoice`) go through a GST provider interface (`IGspProvider`, picked by `EINVOICE_PROVIDER`: `none` or `sandbox`, which makes TEST IRNs only); a real GSP is a new provider class. The shop turns it on with `einvoiceEnabled` (Settings → Billing & tax) and needs `einvoice.manage`. Work is planned in seven phases; each phase gets a short plan and the owner's OK before coding. An npm-workspaces monorepo:
 
 | Folder | What |
 |---|---|
@@ -80,9 +80,14 @@ The product is sold to many shops; each company's data is fully separate (decide
 - Import alias: `@/` → `ui/src`.
 - **react-doctor** (`npx react-doctor@latest`, config `ui/doctor.config.json`) should report no issues. Three rules are off on purpose: the two complexity/size rules (splitting the big pages is deferred) and `auth-token-in-web-storage` (both logins keep their token in localStorage by design). Keep component files exporting only components; put helpers and constants in a sibling `.ts` file (Fast Refresh). Suppress a false positive with `// react-doctor-disable-next-line <rule>` plus a one-line reason.
 
+## Cost visibility
+
+`cost.view` gates every cost figure (purchase price, average cost, last purchase rate, margin, profit). The API strips those fields with `hideCost(auth, data)` (`api/src/common/cost-visibility.ts`) in the item and stock controllers, reports with `permission` set in `REPORTS` are refused without it, and the UI hides them with `can("cost.view")` (item cost fields are optional in `ui/src/lib/types.ts`). Any new response carrying cost must go through `hideCost`.
+
 ## UI wording
 
 Users are shop owners and counter staff, not accountants. Prefer plain business words in labels and messages:
 - An unpaid balance is **"Dues"** or **"Pay later"**, not "credit". The customer limits are **"Maximum dues allowed"**, **"Days to clear dues"** and **"Can still owe"**. The code and API still use `credit*` names (`CREDIT` payment mode, `creditLimit`, `credit.override`); only the visible text changed.
 - Cash handed over is **"Cash received"**, not "tendered".
+- What the shop owes suppliers is **"You owe"** / **"Supplier dues"**; a debit note is shown as a **return** ("Return goods"), with its DN number.
 - **"Credit note"** stays as is: it is the GST document name.

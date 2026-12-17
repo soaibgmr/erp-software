@@ -16,6 +16,7 @@ import {
   listInvoicesQuerySchema,
   reversePaymentSchema,
   setVehicleNumberSchema,
+  vehicleHistoryQuerySchema,
 } from "./invoice.schema";
 
 const controller = container.get<InvoiceController>(TYPES.InvoiceController);
@@ -48,6 +49,8 @@ invoicesRouter.post(
   validate({ body: createOpeningBalanceSchema }),
   controller.createOpeningBalance,
 );
+// Every bill for a vehicle (full number or its last digits), across the user's branches.
+invoicesRouter.get("/vehicle-history", view, validate({ query: vehicleHistoryQuerySchema }), controller.vehicleHistory);
 invoicesRouter.get("/:id", view, validate({ params: idParamSchema }), controller.getById);
 invoicesRouter.get("/:id/print", view, validate({ params: idParamSchema }), controller.print);
 invoicesRouter.post(

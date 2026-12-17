@@ -2,7 +2,7 @@ import { inject, injectable } from "inversify";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { TYPES } from "../../config/ioc.types";
 import type { ICatalogRepository } from "./interfaces/icatalog.repository";
-import type { CatalogDto, CatalogInput, CatalogKind, ListCatalogQuery } from "./catalog.types";
+import type { CatalogDto, CatalogInput, CatalogKind, ListCatalogQuery, VehicleModelDto } from "./catalog.types";
 
 // The five catalog delegates share these method shapes; typing them loosely keeps one implementation.
 interface Delegate {
@@ -70,16 +70,37 @@ const CONFIG: Record<CatalogKind, KindConfig> = {
   },
   vehicleModels: {
     delegate: (p) => p.vehicleModel as unknown as Delegate,
-    select: { id: true, makeId: true, name: true, make: { select: { name: true } } },
-    orderBy: [{ make: { name: "asc" } }, { name: "asc" }],
+    select: {
+      id: true,
+      makeId: true,
+      name: true,
+      variant: true,
+      vehicleType: true,
+      fuelType: true,
+      yearFrom: true,
+      yearTo: true,
+      make: { select: { name: true } },
+      _count: { select: { compatibility: { where: { item: { deletedAt: null } } } } },
+    },
+    orderBy: [{ make: { name: "asc" } }, { name: "asc" }, { variant: "asc" }],
     toDto: (r) => ({
       id: r.id,
       makeId: r.makeId as string,
       makeName: (r.make as { name: string }).name,
       name: r.name as string,
+      variant: (r.variant as string | null) ?? null,
+      vehicleType: (r.vehicleType as VehicleModelDto["vehicleType"]) ?? null,
+      fuelType: (r.fuelType as VehicleModelDto["fuelType"]) ?? null,
+      yearFrom: (r.yearFrom as number | null) ?? null,
+      yearTo: (r.yearTo as number | null) ?? null,
+      itemCount: (r._count as { compatibility: number }).compatibility,
     }),
     searchWhere: (s) => ({
-      OR: [{ name: { contains: s, mode: "insensitive" } }, { make: { name: { contains: s, mode: "insensitive" } } }],
+      OR: [
+        { name: { contains: s, mode: "insensitive" } },
+        { variant: { contains: s, mode: "insensitive" } },
+        { make: { name: { contains: s, mode: "insensitive" } } },
+      ],
     }),
   },
 };
@@ -88,7 +109,7 @@ const CONFIG: Record<CatalogKind, KindConfig> = {
 export class CatalogRepository implements ICatalogRepository {
   constructor(@inject(TYPES.PrismaClient) private readonly prisma: PrismaClient) {}
 
-  async list(businessId: string, kind: CatalogKind, { search, makeId }: ListCatalogQuery): Promise<CatalogDto[]> {
+  async list(businessId: string, kind: CatalogKind, { search, makeId, vehicleType }: ListCatalogQuery): Promise<CatalogDto[]> {
     const c = CONFIG[kind];
     const rows = await c.delegate(this.prisma).findMany({
       where: {
@@ -96,10 +117,11 @@ export class CatalogRepository implements ICatalogRepository {
         deletedAt: null,
         ...(search && c.searchWhere(search)),
         ...(kind === "vehicleModels" && makeId && { makeId }),
+        ...(kind === "vehicleModels" && vehicleType && { vehicleType }),
       },
       select: c.select,
       orderBy: c.orderBy,
-      take: 1000,
+      take: 3000,
     });
     return rows.map(c.toDto);
   }
@@ -117,7 +139,7 @@ export class CatalogRepository implements ICatalogRepository {
     businessId: string,
     kind: CatalogKind,
     key: string,
-    scope: { makeId?: string },
+    scope: { makeId?: string; variant?: string | null },
     excludeId?: string,
   ): Promise<{ id: string } | null> {
     const field = kind === "hsnSac" ? "code" : "name";
@@ -126,7 +148,11 @@ export class CatalogRepository implements ICatalogRepository {
         businessId,
         deletedAt: null,
         [field]: { equals: key, mode: "insensitive" },
-        ...(kind === "vehicleModels" && { makeId: scope.makeId }),
+        ...(kind === "vehicleModels" && {
+          makeId: scope.makeId,
+          // A model name may repeat with another variant ("Swift VXi", "Swift ZXi").
+          variant: scope.variant ? { equals: scope.variant, mode: "insensitive" } : null,
+        }),
         ...(excludeId && { id: { not: excludeId } }),
       },
       select: { id: true },
@@ -152,6 +178,36 @@ export class CatalogRepository implements ICatalogRepository {
       data: { deletedAt: new Date() },
     });
     return count > 0;
+  }
+
+  // Every active make and model of the business, for imports (matching is case-insensitive in the service).
+  async vehicleIndex(businessId: string) {
+    const [makes, models] = await Promise.all([
+      this.prisma.vehicleMake.findMany({ where: { businessId, deletedAt: null }, select: { id: true, name: true } }),
+      this.prisma.vehicleModel.findMany({
+        where: { businessId, deletedAt: null },
+        select: { makeId: true, name: true, variant: true },
+      }),
+    ]);
+    return { makes, models };
+  }
+
+  // Inserts makes, then models (makes referenced by name). One transaction.
+  async insertVehicles(
+    businessId: string,
+    newMakes: string[],
+    newModels: (Omit<VehicleModelDto, "id" | "makeId" | "makeName" | "itemCount"> & { makeName: string })[],
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      if (newMakes.length) await tx.vehicleMake.createMany({ data: newMakes.map((name) => ({ businessId, name })) });
+      const makes = await tx.vehicleMake.findMany({ where: { businessId, deletedAt: null }, select: { id: true, name: true } });
+      const byName = new Map(makes.map((m) => [m.name.toLowerCase(), m.id]));
+      if (newModels.length) {
+        await tx.vehicleModel.createMany({
+          data: newModels.map(({ makeName, ...m }) => ({ ...m, businessId, makeId: byName.get(makeName.toLowerCase())! })),
+        });
+      }
+    }, { timeout: 60_000 });
   }
 
   usage(businessId: string, kind: CatalogKind, id: string): Promise<number> {

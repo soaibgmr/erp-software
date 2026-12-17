@@ -25,6 +25,12 @@ export const REPORT_NAMES = [
   "receivables-ageing",
   "stock-valuation",
   "stock-movement",
+  "sales-profit",
+  "purchase-register",
+  "payables-ageing",
+  "itc-summary",
+  "mechanic-commission",
+  "dead-stock",
 ] as const;
 export type ReportName = (typeof REPORT_NAMES)[number];
 
@@ -40,7 +46,42 @@ export const SALES_GROUP_BY_LABELS: Record<SalesGroupBy, string> = {
   mode: "Payment mode",
 };
 
-export const REPORT_GROUPS = ["Sales", "GST", "Stock"] as const;
+export const PROFIT_GROUP_BYS = ["invoice", "day", "customer", "item", "category"] as const;
+export type ProfitGroupBy = (typeof PROFIT_GROUP_BYS)[number];
+
+export const PURCHASE_GROUP_BYS = ["bill", "day", "supplier", "item"] as const;
+export type PurchaseGroupBy = (typeof PURCHASE_GROUP_BYS)[number];
+export const PURCHASE_GROUP_BY_LABELS: Record<PurchaseGroupBy, string> = {
+  bill: "Bill",
+  day: "Day",
+  supplier: "Supplier",
+  item: "Item",
+};
+
+// Dead stock: how long without a sale.
+export const DEAD_STOCK_PERIODS = ["90d", "180d", "365d"] as const;
+export type DeadStockPeriod = (typeof DEAD_STOCK_PERIODS)[number];
+export const DEAD_STOCK_PERIOD_LABELS: Record<DeadStockPeriod, string> = { "90d": "90 days", "180d": "180 days", "365d": "1 year" };
+export const deadStockDays = (p: DeadStockPeriod) => Number(p.slice(0, -1));
+
+// Every "group by" any report accepts; each report checks its own list.
+export const REPORT_GROUP_BYS = [...SALES_GROUP_BYS, "bill", "supplier", ...DEAD_STOCK_PERIODS] as const;
+export type ReportGroupBy = (typeof REPORT_GROUP_BYS)[number];
+
+// The "group by" choices a report offers, with labels; null when it has none.
+export function reportGroupBys(name: ReportName): { value: ReportGroupBy; label: string }[] | null {
+  if (name === "sales-register") return SALES_GROUP_BYS.map((value) => ({ value, label: SALES_GROUP_BY_LABELS[value] }));
+  if (name === "sales-profit") return PROFIT_GROUP_BYS.map((value) => ({ value, label: SALES_GROUP_BY_LABELS[value] }));
+  if (name === "purchase-register")
+    return PURCHASE_GROUP_BYS.map((value) => ({ value, label: PURCHASE_GROUP_BY_LABELS[value] }));
+  if (name === "dead-stock") return DEAD_STOCK_PERIODS.map((value) => ({ value, label: DEAD_STOCK_PERIOD_LABELS[value] }));
+  return null;
+}
+
+// The label of that choice on screen.
+export const reportGroupByLabel = (name: ReportName) => (name === "dead-stock" ? "No sale for" : "Group by");
+
+export const REPORT_GROUPS = ["Sales", "Purchases", "GST", "Stock"] as const;
 export type ReportGroup = (typeof REPORT_GROUPS)[number];
 
 export interface ReportDefinition {
@@ -50,6 +91,8 @@ export interface ReportDefinition {
   group: ReportGroup;
   // false: a snapshot as of now (ageing, valuation); the date range is ignored.
   dated: boolean;
+  // Extra permission needed on top of report.view (cost and profit figures).
+  permission?: "cost.view" | "supplier.view";
 }
 
 export const REPORTS: readonly ReportDefinition[] = [
@@ -89,9 +132,47 @@ export const REPORTS: readonly ReportDefinition[] = [
     dated: true,
   },
   {
+    name: "sales-profit",
+    title: "Sales profit",
+    description: "Sales net of returns against their cost: profit and margin by invoice, day, customer, item or category.",
+    group: "Sales",
+    dated: true,
+    permission: "cost.view",
+  },
+  {
+    name: "mechanic-commission",
+    title: "Mechanic commission",
+    description: "Bills referred by mechanics / garages in the period and the commission each has earned.",
+    group: "Sales",
+    dated: true,
+  },
+  {
+    name: "purchase-register",
+    title: "Purchase register",
+    description: "Supplier bills entered in the period, or totals by day, supplier or item.",
+    group: "Purchases",
+    dated: true,
+    permission: "supplier.view",
+  },
+  {
+    name: "payables-ageing",
+    title: "Supplier dues",
+    description: "What the shop owes each supplier today, by days past the due date.",
+    group: "Purchases",
+    dated: false,
+    permission: "supplier.view",
+  },
+  {
+    name: "itc-summary",
+    title: "Input tax credit (ITC)",
+    description: "GST paid on purchases that can be claimed, by rate, less purchase returns.",
+    group: "GST",
+    dated: true,
+  },
+  {
     name: "gstr3b",
     title: "GSTR-3B summary",
-    description: "Output tax on sales net of credit notes (take input tax credit from GSTR-2B).",
+    description: "Output tax on sales net of credit notes, eligible input tax credit on purchases, and net tax.",
     group: "GST",
     dated: true,
   },
@@ -116,6 +197,14 @@ export const REPORTS: readonly ReportDefinition[] = [
     group: "Stock",
     dated: true,
   },
+  {
+    name: "dead-stock",
+    title: "Dead stock",
+    description: "Items on the shelf with no sale for 90 days, 180 days or a year, and the money stuck in them.",
+    group: "Stock",
+    dated: false,
+    permission: "cost.view",
+  },
 ];
 
 export const reportDefinition = (name: string): ReportDefinition | undefined => REPORTS.find((r) => r.name === name);
@@ -134,8 +223,10 @@ export const reportQuerySchema = z
     branchId: z.union([z.uuid(), z.literal("all")]).optional(),
     // "portal" is GSTR-1 only: the JSON file for the GST offline tool.
     format: z.enum([...REPORT_FORMATS, "portal"]).default("json"),
-    groupBy: z.enum(SALES_GROUP_BYS).default("invoice"),
+    // Each report has its own default and allowed values (reportGroupBys).
+    groupBy: z.enum(REPORT_GROUP_BYS).optional(),
     customerId: z.uuid().optional(),
+    supplierId: z.uuid().optional(),
   })
   .refine((q) => !q.from || !q.to || q.from <= q.to, { message: "From must be on or before To", path: ["from"] });
 export type ReportQuery = z.output<typeof reportQuerySchema>;

@@ -31,19 +31,26 @@ model Business {
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branches       Branch[]
-  users          User[]
-  roles          Role[]
-  settings       Setting[]
-  customers      Customer[]
-  items          Item[]
-  itemBarcodes   ItemBarcode[]
-  itemCategories ItemCategory[]
-  brands         Brand[]
-  hsnSacCodes    HsnSac[]
-  vehicleMakes   VehicleMake[]
-  vehicleModels  VehicleModel[]
-  labourServices LabourService[]
+  branches        Branch[]
+  users           User[]
+  roles           Role[]
+  settings        Setting[]
+  customers       Customer[]
+  items           Item[]
+  itemBarcodes    ItemBarcode[]
+  itemCategories  ItemCategory[]
+  brands          Brand[]
+  hsnSacCodes     HsnSac[]
+  vehicleMakes    VehicleMake[]
+  vehicleModels   VehicleModel[]
+  labourServices  LabourService[]
+  suppliers       Supplier[]
+  itemPartNumbers ItemPartNumber[]
+  itemAlternates  ItemAlternate[]
+  itemLevelPrices ItemLevelPrice[]
+  itemQtyBreaks   ItemQtyBreak[]
+  itemSerials     ItemSerial[]
+  warrantyClaims  WarrantyClaim[]
 
   @@index([status])
   @@map("businesses")
@@ -76,6 +83,12 @@ model Branch {
   transfersIn      StockTransfer[]    @relation("TransferTo")
   shifts           Shift[]
   invoices         Invoice[]
+  purchaseBills    PurchaseBill[]
+  debitNotes       DebitNote[]
+  supplierPayments SupplierPayment[]
+  purchaseOrders   PurchaseOrder[]
+  warrantyClaims   WarrantyClaim[]
+  stockCounts      StockCount[]
 
   business Business @relation(fields: [businessId], references: [id])
 
@@ -103,6 +116,11 @@ enum DocumentType {
   STOCK_ADJUSTMENT
   STOCK_TRANSFER
   OPENING_BALANCE
+  PURCHASE_BILL
+  DEBIT_NOTE
+  PURCHASE_ORDER
+  WARRANTY_CLAIM
+  STOCK_COUNT
 
   @@map("document_type")
 }

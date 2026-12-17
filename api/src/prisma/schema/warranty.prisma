@@ -1,0 +1,107 @@
+// ---------- Serial numbers, warranty and old-part exchange (Phase 4) ----------
+
+enum SerialStatus {
+  IN_STOCK
+  SOLD
+  IN_CLAIM
+  REPLACED
+  RETURNED
+  SCRAPPED
+
+  @@map("serial_status")
+}
+
+// One physical unit of an item that tracks serials. Created when it is added to stock or sold,
+// whichever comes first. Serials are unique per item in a business.
+model ItemSerial {
+  id            String       @id @default(uuid()) @db.Uuid
+  businessId    String       @map("business_id") @db.Uuid
+  itemId        String       @map("item_id") @db.Uuid
+  serial        String       @db.VarChar(40)
+  status        SerialStatus
+  // Branch holding it while IN_STOCK; the selling branch afterwards.
+  branchId      String?      @map("branch_id") @db.Uuid
+  invoiceId     String?      @map("invoice_id") @db.Uuid
+  invoiceLineId String?      @map("invoice_line_id") @db.Uuid
+  customerId    String?      @map("customer_id") @db.Uuid
+  soldAt        DateTime?    @map("sold_at") @db.Timestamptz(3)
+  // Last day of warranty (inclusive), in APP_TIMEZONE.
+  warrantyUntil DateTime?    @map("warranty_until") @db.Date
+  // A replacement unit given under warranty points at the unit it replaced.
+  replacesId    String?      @map("replaces_id") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  item        Item            @relation(fields: [itemId], references: [id])
+  business    Business        @relation(fields: [businessId], references: [id])
+  invoice     Invoice?        @relation(fields: [invoiceId], references: [id])
+  claims      WarrantyClaim[] @relation("ClaimSerial")
+  replacedFor WarrantyClaim[] @relation("ClaimReplacement")
+
+  @@unique([businessId, itemId, serial])
+  @@index([businessId, serial])
+  @@index([invoiceId])
+  @@index([customerId])
+  @@map("item_serials")
+}
+
+// Old parts (batteries) taken back on a bill. Their value is an EXCHANGE payment on the invoice;
+// the scrap item goes into stock with EXCHANGE_IN at that value.
+model InvoiceExchange {
+  id          String  @id @default(uuid()) @db.Uuid
+  invoiceId   String  @map("invoice_id") @db.Uuid
+  itemId      String  @map("item_id") @db.Uuid
+  description String  @db.VarChar(200)
+  quantity    Decimal @db.Decimal(12, 3)
+  value       Decimal @db.Decimal(12, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+  item    Item    @relation(fields: [itemId], references: [id])
+
+  @@index([invoiceId])
+  @@map("invoice_exchanges")
+}
+
+enum WarrantyClaimStatus {
+  OPEN
+  SENT_TO_SUPPLIER
+  REPLACED
+  REJECTED
+  CLOSED
+
+  @@map("warranty_claim_status")
+}
+
+model WarrantyClaim {
+  id                  String              @id @default(uuid()) @db.Uuid
+  businessId          String              @map("business_id") @db.Uuid
+  branchId            String              @map("branch_id") @db.Uuid
+  number              String              @db.VarChar(30)
+  status              WarrantyClaimStatus @default(OPEN)
+  serialId            String              @map("serial_id") @db.Uuid
+  itemId              String              @map("item_id") @db.Uuid
+  customerId          String?             @map("customer_id") @db.Uuid
+  invoiceId           String?             @map("invoice_id") @db.Uuid
+  complaint           String              @db.VarChar(500)
+  inWarranty          Boolean             @map("in_warranty")
+  outOfWarrantyReason String?             @map("out_of_warranty_reason") @db.VarChar(200)
+  supplierId          String?             @map("supplier_id") @db.Uuid
+  sentAt              DateTime?           @map("sent_at") @db.Timestamptz(3)
+  replacementSerialId String?             @map("replacement_serial_id") @db.Uuid
+  resolution          String?             @db.VarChar(300)
+  resolvedAt          DateTime?           @map("resolved_at") @db.Timestamptz(3)
+  closedAt            DateTime?           @map("closed_at") @db.Timestamptz(3)
+  createdById         String?             @map("created_by_id") @db.Uuid
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  business          Business    @relation(fields: [businessId], references: [id])
+  branch            Branch      @relation(fields: [branchId], references: [id])
+  serial            ItemSerial  @relation("ClaimSerial", fields: [serialId], references: [id])
+  replacementSerial ItemSerial? @relation("ClaimReplacement", fields: [replacementSerialId], references: [id])
+
+  @@unique([branchId, number])
+  @@index([businessId, status])
+  @@index([serialId])
+  @@map("warranty_claims")
+}

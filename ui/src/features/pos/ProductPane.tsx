@@ -1,18 +1,22 @@
 import { forwardRef, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Loader2, PackageSearch, Search, Wrench } from "lucide-react";
+import { Car, Loader2, MapPin, PackageSearch, Search, Wrench, X } from "lucide-react";
 import { formatINR, formatQty } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Chip } from "@/components/ui/Controls";
-import { Input } from "@/components/ui/Field";
+import { Input, Select } from "@/components/ui/Field";
+import { Modal } from "@/components/ui/Modal";
+import { useHotkey } from "@/app/hotkeys";
+import { vehicleLabel } from "@/features/inventory/components/vehicle-label";
 import { EmptyState, ErrorBanner, Skeleton } from "@/components/ui/States";
 import { useCatalog } from "@/features/inventory/api";
-import { api } from "@/lib/api-client";
+import { ApiError, api } from "@/lib/api-client";
 import { useDebounced } from "@/lib/hooks";
 import type { Item, LabourService } from "@/lib/types";
 import { cn, errorMessage } from "@/lib/utils";
 import { isScan } from "./cart";
 import { itemToLine, type NewLine } from "./item-to-line";
+import { rememberItems, searchOfflineItems } from "./offline-store";
 
 const labourToLine = (l: LabourService): NewLine => ({
   kind: "LABOUR",
@@ -50,15 +54,47 @@ export const ProductPane = forwardRef<
   const q = useDebounced(text.trim(), 200);
   const categories = useCatalog("categories");
   const showLabour = category === LABOUR;
+  // "Fits vehicle" and brand filters (Alt+V / Alt+B).
+  const [makeId, setMakeId] = useState("");
+  const [modelId, setModelId] = useState("");
+  const [brandId, setBrandId] = useState("");
+  const makes = useCatalog("vehicleMakes");
+  const models = useCatalog("vehicleModels", { makeId: makeId || undefined });
+  const brands = useCatalog("brands");
+  const makeRef = useRef<HTMLSelectElement>(null);
+  const brandRef = useRef<HTMLSelectElement>(null);
+  useHotkey("alt+v", () => makeRef.current?.focus(), { allowInInputs: true, skipInDialogs: true });
+  useHotkey("alt+b", () => brandRef.current?.focus(), { allowInInputs: true, skipInDialogs: true });
+  const [altFor, setAltFor] = useState<Item | null>(null);
 
   const items = useQuery({
-    queryKey: ["pos-items", branch?.id, q, category],
-    queryFn: ({ signal }) =>
-      api.list<Item>(
-        "/items",
-        { search: q || undefined, categoryId: category || undefined, isActive: true, limit: 48 },
-        signal,
-      ),
+    queryKey: ["pos-items", branch?.id, q, category, makeId, modelId, brandId],
+    queryFn: async ({ signal }) => {
+      try {
+        const page = await api.list<Item>(
+          "/items",
+          {
+            search: q || undefined,
+            categoryId: category || undefined,
+            makeId: makeId || undefined,
+            vehicleModelId: modelId || undefined,
+            brandId: brandId || undefined,
+            isActive: true,
+            // Old parts taken back in exchange are not for sale at the counter.
+            isScrap: false,
+            limit: 48,
+          },
+          signal,
+        );
+        if (branch) void rememberItems(branch.id, page.data);
+        return page;
+      } catch (err) {
+        // No internet: search the items this computer has already shown (filters other than the text are skipped).
+        if (!(err instanceof ApiError && err.code === "NETWORK") || !branch) throw err;
+        const data = await searchOfflineItems(branch.id, q);
+        return { data, meta: { page: 1, limit: 48, total: data.length, totalPages: 1 } };
+      }
+    },
     enabled: !showLabour,
     placeholderData: keepPreviousData,
   });
@@ -127,7 +163,73 @@ export const ProductPane = forwardRef<
         )}
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Categories">
+      {!showLabour && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Car className="size-4 text-slate" aria-hidden />
+          <Select
+            ref={makeRef}
+            aria-label="Vehicle make (Alt+V)"
+            className="h-9 w-44"
+            value={makeId}
+            onChange={(e) => {
+              setMakeId(e.target.value);
+              setModelId("");
+            }}
+          >
+            <option value="">Any vehicle</option>
+            {makes.data?.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </Select>
+          {makeId && (
+            <Select
+              aria-label="Vehicle model"
+              className="h-9 w-56"
+              value={modelId}
+              onChange={(e) => setModelId(e.target.value)}
+            >
+              <option value="">All models</option>
+              {models.data?.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {vehicleLabel(m, false)}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Select
+            ref={brandRef}
+            aria-label="Brand (Alt+B)"
+            className="h-9 w-40"
+            value={brandId}
+            onChange={(e) => setBrandId(e.target.value)}
+          >
+            <option value="">Any brand</option>
+            {brands.data?.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </Select>
+          {(makeId || brandId) && (
+            <button
+              type="button"
+              onClick={() => {
+                setMakeId("");
+                setModelId("");
+                setBrandId("");
+              }}
+              className="inline-flex h-9 items-center gap-1 rounded-input px-2 text-helper text-slate hover:bg-canvas hover:text-ink"
+            >
+              <X className="size-3.5" aria-hidden />
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]" role="group" aria-label="Categories">
         <Chip selected={category === null} onClick={() => setCategory(null)}>
           All
         </Chip>
@@ -159,7 +261,13 @@ export const ProductPane = forwardRef<
           <EmptyState
             icon={PackageSearch}
             title={q ? `Nothing matches “${q}”` : showLabour ? "No labour services yet" : "No items in this category"}
-            description={q ? "Try the SKU, the OEM number, or scan the barcode." : undefined}
+            description={
+              q
+                ? "Try the SKU, any part number, or scan the barcode."
+                : makeId || brandId
+                  ? "No parts are marked as fitting this vehicle or brand. Clear the filters to see all."
+                  : undefined
+            }
           />
         ) : (
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
@@ -180,39 +288,120 @@ export const ProductPane = forwardRef<
                   const min = Number(i.stock?.minLevel ?? 0);
                   const out = available <= 0;
                   const low = !out && available <= Math.max(min, 3);
+                  const altInStock = (i.alternates ?? []).filter((a) => a.isActive && Number(a.available ?? 0) > 0);
                   return (
                     <Tile
                       key={i.id}
-                      overline={i.category?.name ?? i.brand?.name ?? "Part"}
+                      overline={[i.brand?.name, i.category?.name].filter(Boolean).join(" · ") || "Part"}
                       name={i.name}
                       sku={i.sku}
+                      bin={i.stock?.binLocation}
                       price={i.salePrice}
                       qty={inCart.get(`ITEM:${i.id}`)}
-                      disabled={out}
+                      disabled={out && !altInStock.length}
                       stock={
                         out ? (
-                          <span className="text-muted">Out of stock</span>
+                          altInStock.length ? (
+                            <span className="font-medium text-info">
+                              {altInStock.length} alternate{altInStock.length === 1 ? "" : "s"} in stock
+                            </span>
+                          ) : (
+                            <span className="text-muted">Out of stock</span>
+                          )
                         ) : low ? (
                           <span className="font-medium text-warning">Only {formatQty(available)} left</span>
                         ) : (
                           <span className="text-slate">{formatQty(available)} in stock</span>
                         )
                       }
-                      onClick={() => onAdd(itemToLine(i))}
+                      onClick={() => (out ? setAltFor(i) : onAdd(itemToLine(i)))}
                     />
                   );
                 })}
           </div>
         )}
       </div>
+      <AlternatesDialog
+        item={altFor}
+        onClose={() => setAltFor(null)}
+        onPick={(alt) => {
+          onAdd(itemToLine(alt));
+          setAltFor(null);
+        }}
+      />
     </div>
   );
 });
+
+// An out-of-stock part's alternates that are in stock here; picking one loads it and adds it to the bill.
+function AlternatesDialog({
+  item,
+  onClose,
+  onPick,
+}: {
+  item: Item | null;
+  onClose: () => void;
+  onPick: (i: Item) => void;
+}) {
+  const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const list = (item?.alternates ?? []).filter((a) => a.isActive);
+  const pick = async (id: string) => {
+    setLoading(id);
+    setError(null);
+    try {
+      onPick(await api.get<Item>(`/items/${id}`));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLoading(null);
+    }
+  };
+  return (
+    <Modal open={Boolean(item)} onClose={onClose} title={`${item?.name ?? ""} is out of stock`} size="md">
+      <p className="mb-3 text-body text-slate">These parts can be sold instead. Pick one to add it to the bill.</p>
+      <ul className="divide-y divide-border rounded-card border border-border">
+        {list.map((a, n) => {
+          const qty = Number(a.available ?? 0);
+          return (
+            <li key={a.id}>
+              <button
+                type="button"
+                autoFocus={n === 0}
+                disabled={qty <= 0 || loading !== null}
+                onClick={() => void pick(a.id)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-navy-50 focus:bg-navy-50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate font-medium text-ink">{a.name}</span>
+                  <span className="block text-helper text-slate">
+                    <span className="font-mono">{a.sku}</span>
+                    {a.brandName && ` · ${a.brandName}`}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block font-semibold text-ink tabular">
+                    {formatINR(a.salePrice, { exact: true })}
+                  </span>
+                  <span className={cn("block text-helper", qty > 0 ? "text-success" : "text-muted")}>
+                    {loading === a.id ? "Adding…" : qty > 0 ? `${formatQty(qty)} in stock` : "Out of stock"}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p className="mt-2 text-helper text-danger">{error}</p>}
+    </Modal>
+  );
+}
 
 function Tile({
   overline,
   name,
   sku,
+  bin,
   price,
   stock,
   qty,
@@ -222,6 +411,7 @@ function Tile({
   overline: string;
   name: string;
   sku: string;
+  bin?: string | null;
   price: string;
   stock?: React.ReactNode;
   qty?: number;
@@ -246,7 +436,15 @@ function Tile({
       ) : null}
       <span className="eyebrow truncate pr-8 text-slate">{overline}</span>
       <span className="mt-1 line-clamp-2 text-body font-semibold text-ink">{name}</span>
-      <span className="mt-0.5 truncate font-mono text-overline text-slate">{sku}</span>
+      <span className="mt-0.5 flex items-center gap-2 truncate font-mono text-overline text-slate">
+        {sku}
+        {bin && (
+          <span className="inline-flex items-center gap-0.5 font-sans text-info" title="Shelf / bin">
+            <MapPin className="size-3" aria-hidden />
+            {bin}
+          </span>
+        )}
+      </span>
       <span className="mt-auto flex items-end justify-between gap-2 pt-3">
         <span className="text-card font-bold text-ink tabular">{formatINR(price, { exact: true })}</span>
         {stock && <span className="text-overline">{stock}</span>}

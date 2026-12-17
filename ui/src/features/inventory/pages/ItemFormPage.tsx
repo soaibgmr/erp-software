@@ -13,6 +13,7 @@ import {
   itemCreateSchema,
   priceWithTax,
 } from "@erp-software/shared";
+import { useAuth } from "@/app/auth";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { CreatableCombobox } from "@/components/ui/Combobox";
@@ -24,6 +25,10 @@ import type { ItemDetail } from "@/lib/types";
 import { applyServerErrors, cn, errorMessage } from "@/lib/utils";
 import { useSettings } from "@/features/settings/api";
 import { useCatalog, useItem, useSaveCatalog, useSaveItem } from "../api";
+import { AlternatesCard, type AlternateRef } from "../components/AlternatesCard";
+import { PartNumbersCard, type PartNumberRow } from "../components/PartNumbersCard";
+import { PriceLevelsCard, type LevelPriceValues, type QtyBreakRow } from "../components/PriceLevelsCard";
+import { vehicleLabel } from "../components/vehicle-label";
 
 type FormInput = z.input<typeof itemCreateSchema>;
 type FormOutput = z.output<typeof itemCreateSchema>;
@@ -43,8 +48,15 @@ const emptyForm: FormInput = {
   purchasePrice: "",
   taxInclusive: false,
   isActive: true,
+  trackSerials: false,
+  warrantyMonths: "0",
+  isScrap: false,
   barcodes: [],
   compatibleModelIds: [],
+  partNumbers: [],
+  alternateIds: [],
+  levelPrices: {},
+  qtyBreaks: [],
 };
 
 const toForm = (i: ItemDetail): FormInput => ({
@@ -59,11 +71,18 @@ const toForm = (i: ItemDetail): FormInput => ({
   unit: i.unit,
   mrp: i.mrp ?? "",
   salePrice: i.salePrice,
-  purchasePrice: i.purchasePrice,
+  purchasePrice: i.purchasePrice ?? "",
   taxInclusive: i.taxInclusive,
   isActive: i.isActive,
+  trackSerials: i.trackSerials,
+  warrantyMonths: String(i.warrantyMonths),
+  isScrap: i.isScrap,
   barcodes: i.barcodes,
   compatibleModelIds: i.compatibleModels.map((m) => m.id),
+  partNumbers: i.partNumbers.map((p) => ({ kind: p.kind, number: p.number, brandName: p.brandName ?? "" })),
+  alternateIds: i.alternates.map((a) => a.id),
+  levelPrices: { ...i.levelPrices },
+  qtyBreaks: i.qtyBreaks.map((b) => ({ minQty: String(Number(b.minQty)), price: b.price })),
 });
 
 export function ItemFormPage() {
@@ -72,6 +91,9 @@ export function ItemFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const existing = useItem(id);
+  const { can } = useAuth();
+  const seeCost = can("cost.view");
+  const [alternates, setAlternates] = useState<AlternateRef[]>([]);
   const save = useSaveItem(id);
   const settings = useSettings();
   const categories = useCatalog("categories");
@@ -103,7 +125,9 @@ export function ItemFormPage() {
   } = useForm<FormInput, unknown, FormOutput>({ resolver: zodResolver(itemCreateSchema), defaultValues: emptyForm });
 
   useEffect(() => {
-    if (existing.data) reset(toForm(existing.data));
+    if (!existing.data) return;
+    reset(toForm(existing.data));
+    setAlternates(existing.data.alternates.map((a) => ({ id: a.id, label: `${a.name} (${a.sku})` })));
   }, [existing.data, reset]);
 
   // New items start at the business's default GST slab.
@@ -126,11 +150,19 @@ export function ItemFormPage() {
   const mrp = Number(watch("mrp"));
   const barcodes = (watch("barcodes") ?? []) as string[];
   const modelIds = (watch("compatibleModelIds") ?? []) as string[];
+  const partNumbers = (watch("partNumbers") ?? []) as PartNumberRow[];
+  const levelPrices = (watch("levelPrices") ?? {}) as LevelPriceValues;
+  const qtyBreaks = (watch("qtyBreaks") ?? []) as QtyBreakRow[];
+  const priceErrors = errors.levelPrices as Partial<Record<keyof LevelPriceValues, { message?: string }>> | undefined;
+  const breakErrors = errors.qtyBreaks as
+    ({ minQty?: { message?: string }; price?: { message?: string } }[] & { message?: string }) | undefined;
   const gross = Number.isFinite(salePrice) && salePrice > 0 ? priceWithTax(salePrice, gstRate, taxInclusive) : null;
 
   const onSubmit = handleSubmit(async (values) => {
     try {
-      const item = await save.mutateAsync(values);
+      // Without cost.view the purchase price isn't shown or sent, so an edit can't overwrite it.
+      const body = seeCost ? values : { ...values, purchasePrice: undefined };
+      const item = await save.mutateAsync(body);
       toast({ message: editing ? "Item updated" : `${item.name} added` });
       navigate(`/inventory/items/${item.id}`);
     } catch (err) {
@@ -301,23 +333,25 @@ export function ItemFormPage() {
                     </Select>
                   )}
                 </Field>
-                <Field
-                  label="Purchase price"
-                  error={errors.purchasePrice?.message}
-                  helper="Values stock adjustments and transfers."
-                >
-                  {(p) => (
-                    <Input
-                      {...p}
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      align="right"
-                      suffix="₹"
-                      {...register("purchasePrice")}
-                    />
-                  )}
-                </Field>
+                {seeCost && (
+                  <Field
+                    label="Purchase price"
+                    error={errors.purchasePrice?.message}
+                    helper="Used for cost until the first purchase bill sets the average cost."
+                  >
+                    {(p) => (
+                      <Input
+                        {...p}
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        align="right"
+                        suffix="₹"
+                        {...register("purchasePrice")}
+                      />
+                    )}
+                  </Field>
+                )}
                 <Field
                   label="Sale price"
                   required
@@ -365,6 +399,43 @@ export function ItemFormPage() {
               </FormGrid>
             </CardBody>
           </Card>
+
+          <Card>
+            <CardHeader
+              title="Serial numbers & warranty"
+              subtitle="For batteries and other parts with a warranty card."
+            />
+            <CardBody>
+              <FormGrid>
+                <Checkbox
+                  className="sm:col-span-2"
+                  label="Track serial numbers"
+                  description="The counter enters the serial number of each unit sold, so its warranty can be checked later."
+                  {...register("trackSerials")}
+                />
+                <Field
+                  label="Warranty (months)"
+                  error={errors.warrantyMonths?.message}
+                  helper="0 = no warranty. Counted from the bill date."
+                >
+                  {(p) => <Input {...p} type="number" min={0} max={120} step="1" {...register("warrantyMonths")} />}
+                </Field>
+                <div className="flex items-end pb-2.5">
+                  <Checkbox
+                    label="Scrap item (old part taken back)"
+                    description="For old batteries taken in exchange. Hidden from the POS item list."
+                    {...register("isScrap")}
+                  />
+                </div>
+                {errors.trackSerials?.message && (
+                  <p className="text-helper text-danger sm:col-span-2">{errors.trackSerials.message}</p>
+                )}
+                {errors.isScrap?.message && (
+                  <p className="text-helper text-danger sm:col-span-2">{errors.isScrap.message}</p>
+                )}
+              </FormGrid>
+            </CardBody>
+          </Card>
         </div>
 
         <div className="space-y-6">
@@ -380,6 +451,49 @@ export function ItemFormPage() {
             value={modelIds}
             error={errors.compatibleModelIds?.message}
             onChange={(v) => setValue("compatibleModelIds", v, { shouldDirty: true })}
+          />
+          <PriceLevelsCard
+            unit={unit ?? "PCS"}
+            gstRate={gstRate}
+            taxInclusive={taxInclusive}
+            levelPrices={levelPrices}
+            qtyBreaks={qtyBreaks}
+            errors={{
+              levels: {
+                MECHANIC: priceErrors?.MECHANIC?.message,
+                DEALER: priceErrors?.DEALER?.message,
+                WHOLESALE: priceErrors?.WHOLESALE?.message,
+              },
+              breaks: breakErrors?.message,
+              rows: qtyBreaks.map((_, i) => ({
+                minQty: breakErrors?.[i]?.minQty?.message,
+                price: breakErrors?.[i]?.price?.message,
+              })),
+            }}
+            onLevelPrices={(v) => setValue("levelPrices", v, { shouldDirty: true })}
+            onQtyBreaks={(v) => setValue("qtyBreaks", v, { shouldDirty: true })}
+          />
+          <PartNumbersCard
+            value={partNumbers}
+            error={
+              errors.partNumbers?.message ??
+              (errors.partNumbers as unknown as { number?: { message?: string } }[] | undefined)?.find((e) => e?.number)
+                ?.number?.message
+            }
+            onChange={(v) => setValue("partNumbers", v, { shouldDirty: true })}
+          />
+          <AlternatesCard
+            value={alternates}
+            selfId={id}
+            error={errors.alternateIds?.message}
+            onChange={(v) => {
+              setAlternates(v);
+              setValue(
+                "alternateIds",
+                v.map((a) => a.id),
+                { shouldDirty: true },
+              );
+            }}
           />
         </div>
       </div>
@@ -493,8 +607,9 @@ function VehicleModelsCard({
     const f = filter.trim().toLowerCase();
     const map = new Map<string, { id: string; name: string }[]>();
     for (const m of models.data ?? []) {
-      if (f && !`${m.makeName} ${m.name}`.toLowerCase().includes(f)) continue;
-      map.set(m.makeName, [...(map.get(m.makeName) ?? []), { id: m.id, name: m.name }]);
+      const label = vehicleLabel(m, false);
+      if (f && !`${m.makeName} ${label}`.toLowerCase().includes(f)) continue;
+      map.set(m.makeName, [...(map.get(m.makeName) ?? []), { id: m.id, name: label }]);
     }
     return [...map.entries()];
   }, [models.data, filter]);
@@ -515,7 +630,7 @@ function VehicleModelsCard({
                   key={id}
                   className="inline-flex h-8 items-center gap-1.5 rounded-full bg-navy-50 pr-1 pl-3 text-helper text-navy-700"
                 >
-                  {m ? `${m.makeName} ${m.name}` : "Model"}
+                  {m ? vehicleLabel(m) : "Model"}
                   <button
                     type="button"
                     aria-label={`Remove ${m?.name ?? "model"}`}

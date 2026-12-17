@@ -27,6 +27,7 @@ import {
   listInvoicesQuerySchema,
   reversePaymentSchema,
   setVehicleNumberSchema,
+  vehicleHistoryQuerySchema,
 } from "./invoice.schema";
 
 const str = { type: "string" };
@@ -132,6 +133,20 @@ export const salesSchemas: Record<string, SchemaObject> = {
           lines: { type: "array", items: { type: "object" } },
           payments: { type: "array", items: ref("Payment") },
           creditNotes: { type: "array", items: { type: "object" } },
+          exchanges: {
+            type: "array",
+            description: "Old parts taken back (old-battery exchange), paid as mode EXCHANGE.",
+            items: {
+              type: "object",
+              properties: {
+                itemId: { type: "string", format: "uuid" },
+                description: { type: "string" },
+                quantity: { type: "string" },
+                value: { type: "string" },
+              },
+            },
+          },
+          edoc: { oneOf: [ref("InvoiceEdoc"), { type: "null" }] },
           cancelledAt: { type: ["string", "null"], format: "date-time" },
           cancelReason: s,
           discountApprovedBy: userRef,
@@ -352,6 +367,16 @@ export const salesPaths: Paths = {
       parameters: [pathParam("id")],
       body: fromZod(cancelInvoiceSchema),
       responses: { 200: success("Invoice", ref("InvoiceDetail")) },
+    }),
+  },
+  "/api/v1/invoices/vehicle-history": {
+    get: operation({
+      tag: "Invoices",
+      summary: "Bills for a vehicle",
+      description:
+        "Sales bills whose vehicle number contains `q` (full registration or its last digits), newest first, with their lines, across every branch the user can see. At most 100.",
+      parameters: queryParams(vehicleHistoryQuerySchema),
+      responses: { 200: success("Bills", { type: "array", items: { type: "object" } }) },
     }),
   },
   "/api/v1/invoices/{id}/vehicle-number": {

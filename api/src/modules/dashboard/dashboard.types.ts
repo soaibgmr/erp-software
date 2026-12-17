@@ -43,6 +43,12 @@ export interface DashboardSummaryDto {
     overdue30: string;
     overdueCustomers: number;
   };
+  // What the shop owes suppliers; null without supplier.view.
+  payables: { total: string; suppliers: number; overdue: string } | null;
+  // Expected cash in the drawers of open shifts (opening cash + cash taken − cash refunded).
+  cashInHand: { amount: string; openShifts: number };
+  // Best-selling items in the period by value (after returns).
+  topSellers: { itemId: string; sku: string | null; name: string; unit: string; quantity: string; amount: string }[];
 }
 
 export interface SalesTrendDayDto {

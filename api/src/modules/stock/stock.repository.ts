@@ -242,9 +242,10 @@ export class StockRepository implements IStockRepository {
     if (!ids.length) return [];
     const rows = await this.prisma.item.findMany({
       where: { id: { in: ids }, businessId, deletedAt: null },
-      select: { id: true, sku: true, name: true, unit: true, purchasePrice: true },
+      select: { id: true, sku: true, name: true, unit: true, purchasePrice: true, avgCost: true },
     });
-    return rows.map((r) => ({ ...r, purchasePrice: r.purchasePrice.toFixed(2) }));
+    // Stock leaves and arrives at the average purchase cost when there is one.
+    return rows.map(({ avgCost, ...r }) => ({ ...r, purchasePrice: (avgCost ?? r.purchasePrice).toFixed(2) }));
   }
 
   async itemsWithHistory(branchId: string, itemIds: string[]): Promise<Set<string>> {

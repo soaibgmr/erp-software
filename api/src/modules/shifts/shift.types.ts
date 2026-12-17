@@ -30,6 +30,8 @@ export interface ShiftReportDto extends ShiftDto {
   cancelledCount: number;
   // Unpaid balance of invoices raised in the shift (sold on credit).
   creditTotal: string;
+  // Notes and coins counted at close ("500" → 4), when the cash was counted that way.
+  cashNotes: Record<string, number> | null;
 }
 
 export interface ListShiftsQuery {
@@ -50,4 +52,5 @@ export interface ShiftRow {
   closedAt: Date | null;
   closeNote: string | null;
   counted: Record<string, string> | null;
+  cashNotes: Record<string, number> | null;
 }

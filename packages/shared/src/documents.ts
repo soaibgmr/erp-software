@@ -6,6 +6,11 @@ export const DOCUMENT_TYPES = [
   "STOCK_ADJUSTMENT",
   "STOCK_TRANSFER",
   "OPENING_BALANCE",
+  "PURCHASE_BILL",
+  "DEBIT_NOTE",
+  "PURCHASE_ORDER",
+  "WARRANTY_CLAIM",
+  "STOCK_COUNT",
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
@@ -15,6 +20,11 @@ export const DOCUMENT_TYPE_DEFAULTS: Record<DocumentType, { label: string; prefi
   STOCK_ADJUSTMENT: { label: "Stock adjustment", prefix: "ADJ", padding: 5 },
   STOCK_TRANSFER: { label: "Stock transfer", prefix: "STR", padding: 5 },
   OPENING_BALANCE: { label: "Old dues (opening balance)", prefix: "OB", padding: 5 },
+  PURCHASE_BILL: { label: "Purchase bill", prefix: "PB", padding: 5 },
+  DEBIT_NOTE: { label: "Debit note (purchase return)", prefix: "DN", padding: 5 },
+  PURCHASE_ORDER: { label: "Purchase order", prefix: "PO", padding: 5 },
+  WARRANTY_CLAIM: { label: "Warranty claim", prefix: "WC", padding: 5 },
+  STOCK_COUNT: { label: "Stock count", prefix: "SC", padding: 5 },
 };
 
 // Indian financial year runs April–March. Returns the starting calendar year,

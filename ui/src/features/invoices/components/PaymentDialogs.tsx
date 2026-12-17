@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatINR, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type PaymentMethod } from "@erp-software/shared";
+import { formatINR, PAYMENT_METHOD_LABELS, MONEY_PAYMENT_METHODS, type PaymentMethod } from "@erp-software/shared";
 import { Button } from "@/components/ui/Button";
 import { Field, FormGrid, Input, Select, Textarea } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
@@ -70,7 +70,7 @@ function CollectForm({ invoice, onClose }: { invoice: InvoiceDetail; onClose: ()
           <Field label="Method" error={errors.mode}>
             {(p) => (
               <Select {...p} value={mode} onChange={(e) => setMode(e.target.value as PaymentMethod)}>
-                {PAYMENT_METHODS.map((m) => (
+                {MONEY_PAYMENT_METHODS.map((m) => (
                   <option key={m} value={m}>
                     {PAYMENT_METHOD_LABELS[m]}
                   </option>

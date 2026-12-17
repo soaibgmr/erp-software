@@ -11,6 +11,11 @@ import "./styles/index.css";
 
 initMonitoring();
 
+// Offline support (built app only: in `vite dev` a service worker would serve stale modules).
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => void navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

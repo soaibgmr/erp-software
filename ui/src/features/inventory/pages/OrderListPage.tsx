@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { ClipboardList, Download, Plus, Printer, Search } from "lucide-react";
+import { ClipboardList, Download, Plus, Printer, Search, ShoppingCart } from "lucide-react";
 import { formatQty } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Badge } from "@/components/ui/Badge";
@@ -13,6 +13,7 @@ import { Menu } from "@/components/ui/Menu";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { EmptyState, NoResults } from "@/components/ui/States";
 import { useToast } from "@/components/ui/Toast";
+import { OrderFromListDialog } from "@/features/purchases/OrderFromListDialog";
 import { api } from "@/lib/api-client";
 import { useDebounced } from "@/lib/hooks";
 import type { OrderListItem } from "@/lib/types";
@@ -37,6 +38,7 @@ export function OrderListPage() {
   const [target, setTarget] = useState<OrderListTarget | null>(null);
   const [removing, setRemoving] = useState<OrderListItem | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [ordering, setOrdering] = useState(false);
   const total = query.data?.meta?.total ?? 0;
 
   const downloadExcel = async () => {
@@ -153,6 +155,16 @@ export function OrderListPage() {
                 Add item
               </Button>
             )}
+            {can("purchase.manage") && (
+              <Button
+                variant="outline"
+                icon={<ShoppingCart className="size-4" />}
+                disabled={!total}
+                onClick={() => setOrdering(true)}
+              >
+                Create purchase order
+              </Button>
+            )}
           </>
         }
       />
@@ -209,6 +221,7 @@ export function OrderListPage() {
       </Card>
 
       <OrderListDialog target={target} onClose={() => setTarget(null)} />
+      <OrderFromListDialog open={ordering} onClose={() => setOrdering(false)} />
 
       <ConfirmDialog
         open={Boolean(removing)}

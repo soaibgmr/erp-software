@@ -31,6 +31,8 @@ import { ItemFormPage } from "@/features/inventory/pages/ItemFormPage";
 import { LabelsPrintPage } from "@/features/inventory/pages/LabelsPrintPage";
 import { LabourServicesPage } from "@/features/inventory/pages/LabourServicesPage";
 import { OrderListPage } from "@/features/inventory/pages/OrderListPage";
+import { StockCountsPage } from "@/features/inventory/pages/StockCountsPage";
+import { StockCountDetailPage } from "@/features/inventory/pages/StockCountDetailPage";
 import { MastersPage } from "@/features/inventory/pages/MastersPage";
 import { StockPage } from "@/features/inventory/pages/StockPage";
 import { TransferDetailPage } from "@/features/inventory/pages/TransferDetailPage";
@@ -47,9 +49,27 @@ import { PosPage } from "@/features/pos/PosPage";
 import { CreditNotePrintPage } from "@/features/print/CreditNotePrintPage";
 import { InvoicePrintPage } from "@/features/print/InvoicePrintPage";
 import { OrderListPrintPage } from "@/features/print/OrderListPrintPage";
+import { PickListPrintPage } from "@/features/print/PickListPrintPage";
+import { CustomerStatementPrintPage } from "@/features/print/CustomerStatementPrintPage";
+import { VehicleHistoryPage } from "@/features/invoices/pages/VehicleHistoryPage";
+import { PurchaseOrderPrintPage } from "@/features/print/PurchaseOrderPrintPage";
+import { DebitNotesPage } from "@/features/purchases/DebitNotesPage";
+import { PurchaseBillDetailPage } from "@/features/purchases/PurchaseBillDetailPage";
+import { PurchaseBillFormPage } from "@/features/purchases/PurchaseBillFormPage";
+import { PurchaseBillsPage } from "@/features/purchases/PurchaseBillsPage";
+import { PurchaseOrderDetailPage } from "@/features/purchases/PurchaseOrderDetailPage";
+import { PurchaseOrderFormPage } from "@/features/purchases/PurchaseOrderFormPage";
+import { PurchaseOrdersPage } from "@/features/purchases/PurchaseOrdersPage";
+import { ClaimDetailPage } from "@/features/warranty/ClaimDetailPage";
+import { WarrantyPage } from "@/features/warranty/WarrantyPage";
+import { SupplierDetailPage } from "@/features/purchases/SupplierDetailPage";
+import { SupplierFormPage } from "@/features/purchases/SupplierFormPage";
+import { SupplierPaymentsPage } from "@/features/purchases/SupplierPaymentsPage";
+import { SuppliersPage } from "@/features/purchases/SuppliersPage";
 import { ProfilePage } from "@/features/home/ProfilePage";
 import { AuditLogPage } from "@/features/settings/AuditLogPage";
 import { BillingSettingsPage } from "@/features/settings/BillingSettingsPage";
+import { DataExportPage } from "@/features/settings/DataExportPage";
 import { BranchesPage } from "@/features/settings/BranchesPage";
 import { BusinessPage } from "@/features/settings/BusinessPage";
 import { NumberSeriesPage } from "@/features/settings/NumberSeriesPage";
@@ -91,6 +111,19 @@ function RequireAuth() {
   return <Outlet />;
 }
 
+// /purchases opens the first tab the user may see (an accountant may see suppliers but not bills).
+function PurchasesHome() {
+  const { can } = useAuth();
+  const to = can("purchase.view", "purchase.manage")
+    ? "/purchases/bills"
+    : can("supplier.view", "supplier.manage")
+      ? "/purchases/suppliers"
+      : can("supplier.pay")
+        ? "/purchases/payments"
+        : "/dashboard";
+  return <Navigate to={to} replace />;
+}
+
 function Guard({ permissions, children }: { permissions: Permission[]; children: React.ReactNode }) {
   const { can } = useAuth();
   return can(...permissions) ? <>{children}</> : <Navigate to="/dashboard" replace />;
@@ -99,7 +132,11 @@ function Guard({ permissions, children }: { permissions: Permission[]; children:
 const inventoryView: Permission[] = ["inventory.view", "inventory.manage"];
 const inventoryManage: Permission[] = ["inventory.manage"];
 const invoiceView: Permission[] = ["invoice.view", "invoice.create"];
+const purchaseView: Permission[] = ["purchase.view", "purchase.manage"];
+const purchaseManage: Permission[] = ["purchase.manage"];
+const supplierView: Permission[] = ["supplier.view", "supplier.manage"];
 const shiftView: Permission[] = ["pos.use", "report.view"];
+const warrantyView: Permission[] = ["warranty.view", "warranty.manage"];
 const guarded = (path: string, permissions: Permission[], element: React.ReactNode) => ({
   path,
   element: <Guard permissions={permissions}>{element}</Guard>,
@@ -171,6 +208,30 @@ export const router = createBrowserRouter([
             element: (
               <Guard permissions={inventoryView}>
                 <OrderListPrintPage />
+              </Guard>
+            ),
+          },
+          {
+            path: "print/customer-statement/:id",
+            element: (
+              <Guard permissions={["customer.view", "customer.manage"]}>
+                <CustomerStatementPrintPage />
+              </Guard>
+            ),
+          },
+          {
+            path: "print/pick-list/:id",
+            element: (
+              <Guard permissions={invoiceView}>
+                <PickListPrintPage />
+              </Guard>
+            ),
+          },
+          {
+            path: "print/purchase-order/:id",
+            element: (
+              <Guard permissions={purchaseView}>
+                <PurchaseOrderPrintPage />
               </Guard>
             ),
           },
@@ -262,9 +323,38 @@ export const router = createBrowserRouter([
                   guarded("transfers", inventoryView, <TransfersPage />),
                   guarded("transfers/new", inventoryManage, <TransferFormPage />),
                   guarded("transfers/:id", inventoryView, <TransferDetailPage />),
+                  guarded("stock-counts", inventoryView, <StockCountsPage />),
+                  guarded("stock-counts/:id", inventoryView, <StockCountDetailPage />),
                   guarded("order-list", inventoryView, <OrderListPage />),
                   guarded("labour", inventoryView, <LabourServicesPage />),
                   guarded("masters", inventoryManage, <MastersPage />),
+                ],
+              },
+              {
+                path: "warranty",
+                children: [
+                  { index: true, element: <Guard permissions={warrantyView}><WarrantyPage /></Guard> },
+                  guarded("claims/:id", warrantyView, <ClaimDetailPage />),
+                ],
+              },
+              {
+                path: "purchases",
+                children: [
+                  { index: true, element: <PurchasesHome /> },
+                  guarded("bills", purchaseView, <PurchaseBillsPage />),
+                  guarded("bills/new", purchaseManage, <PurchaseBillFormPage />),
+                  guarded("bills/:id", purchaseView, <PurchaseBillDetailPage />),
+                  guarded("bills/:id/edit", purchaseManage, <PurchaseBillFormPage />),
+                  guarded("orders", purchaseView, <PurchaseOrdersPage />),
+                  guarded("orders/new", purchaseManage, <PurchaseOrderFormPage />),
+                  guarded("orders/:id", purchaseView, <PurchaseOrderDetailPage />),
+                  guarded("orders/:id/edit", purchaseManage, <PurchaseOrderFormPage />),
+                  guarded("suppliers", supplierView, <SuppliersPage />),
+                  guarded("suppliers/new", ["supplier.manage"], <SupplierFormPage />),
+                  guarded("suppliers/:id", supplierView, <SupplierDetailPage />),
+                  guarded("suppliers/:id/edit", ["supplier.manage"], <SupplierFormPage />),
+                  guarded("payments", ["supplier.pay", "supplier.view"], <SupplierPaymentsPage />),
+                  guarded("returns", purchaseView, <DebitNotesPage />),
                 ],
               },
               {
@@ -282,6 +372,7 @@ export const router = createBrowserRouter([
                   guarded("credit-notes/:id", invoiceView, <CreditNoteDetailPage />),
                   guarded("shifts", shiftView, <ShiftsPage />),
                   guarded("shifts/:id", shiftView, <ShiftReportPage />),
+                  guarded("vehicle-history", invoiceView, <VehicleHistoryPage />),
                   guarded(":id", invoiceView, <InvoiceDetailPage />),
                   guarded(":id/credit-note", ["invoice.cancel"], <CreditNoteFormPage />),
                 ],
@@ -311,6 +402,7 @@ export const router = createBrowserRouter([
                   settingsTab("number-series", "settings.manage", <NumberSeriesPage />),
                   settingsTab("billing", "settings.manage", <BillingSettingsPage />),
                   settingsTab("audit", "audit.view", <AuditLogPage />),
+                  settingsTab("data", "settings.manage", <DataExportPage />),
                 ],
               },
               { path: "profile", element: <ProfilePage /> },
