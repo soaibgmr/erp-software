@@ -26,6 +26,7 @@ const INVENTORY_TABS: { to: string; label: string; permissions: Permission[]; en
   { to: "/inventory", label: "Stock", permissions: ["inventory.view", "inventory.manage"], end: true },
   { to: "/inventory/adjustments", label: "Adjustments", permissions: ["inventory.view", "inventory.manage"] },
   { to: "/inventory/transfers", label: "Transfers", permissions: ["inventory.view", "inventory.manage"] },
+  { to: "/inventory/stock-counts", label: "Stock count", permissions: ["inventory.view", "inventory.manage"] },
   { to: "/inventory/order-list", label: "Order list", permissions: ["inventory.view", "inventory.manage"] },
   { to: "/inventory/labour", label: "Labour services", permissions: ["inventory.view", "inventory.manage"] },
   { to: "/inventory/masters", label: "Categories & brands", permissions: ["inventory.manage"] },

@@ -14,6 +14,7 @@ import type {
   SaleItemRow,
   SaleLabourRow,
   StoredInvoiceStatus,
+  VehicleHistoryBillDto,
 } from "../invoice.types";
 
 export interface IInvoiceRepository {
@@ -40,9 +41,20 @@ export interface IInvoiceRepository {
   ): Promise<void>;
   markCancelled(db: Db, id: string, userId: string, reason: string): Promise<void>;
   setVehicleNumber(id: string, vehicleNumber: string | null): Promise<void>;
+  // Sales bills in these branches whose vehicle number contains `q`, newest first (max 100).
+  vehicleHistory(branchIds: string[], q: string): Promise<VehicleHistoryBillDto[]>;
 
   // ---- Payments ----
   createPayment(db: Db, data: CreatePaymentData): Promise<{ id: string }>;
+  lineIds(db: Db, invoiceId: string): Promise<{ id: string; lineNo: number }[]>;
+  createExchanges(
+    db: Db,
+    rows: { invoiceId: string; itemId: string; description: string; quantity: string; value: string }[],
+  ): Promise<void>;
+  // Serial-tracked units sold on the bill go back to stock (all of them, or only these lines).
+  returnSerialsToStock(db: Db, invoiceId: string, branchId: string, lineIds?: string[]): Promise<number>;
+  // Old parts taken back on a bill (to reverse them on cancel).
+  findExchanges(db: Db, invoiceId: string): Promise<{ itemId: string; description: string; quantity: number; value: string }[]>;
   findPayment(id: string): Promise<{
     id: string;
     invoiceId: string;

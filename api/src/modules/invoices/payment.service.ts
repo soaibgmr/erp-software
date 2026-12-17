@@ -60,6 +60,7 @@ export class PaymentService implements IPaymentService {
     const payment = await this.invoices.findPayment(paymentId);
     if (!payment || !canAccessBranch(auth, payment.branchId)) throw notFound("Payment not found");
     if (payment.kind) throw conflict("Only a receipt can be reversed");
+    if (payment.mode === "EXCHANGE") throw conflict("An old part exchange can't be reversed; cancel the bill or return the items instead");
     if (payment.reversed) throw conflict("This payment is already reversed");
     const shiftId = await this.shifts.findOpenId(payment.branchId, auth.userId);
 

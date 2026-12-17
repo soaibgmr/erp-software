@@ -68,7 +68,38 @@ export const itemSchemas: Record<string, SchemaObject> = {
         type: "array",
         items: {
           type: "object",
-          properties: { id: { type: "string" }, name: { type: "string" }, makeName: { type: "string" } },
+          properties: {
+            id: { type: "string" },
+            name: { type: "string" },
+            makeName: { type: "string" },
+            variant: { type: ["string", "null"] },
+            yearFrom: { type: ["integer", "null"] },
+            yearTo: { type: ["integer", "null"] },
+          },
+        },
+      },
+      partNumbers: {
+        type: "array",
+        description: "More numbers the part is known by; search matches them without spaces or dashes.",
+        items: {
+          type: "object",
+          properties: { kind: { type: "string" }, number: { type: "string" }, brandName: { type: ["string", "null"] } },
+        },
+      },
+      alternates: {
+        type: "array",
+        description: "Parts that can be sold instead, with stock in the header branch.",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            sku: { type: "string" },
+            name: { type: "string" },
+            brandName: { type: ["string", "null"] },
+            salePrice: { type: "string" },
+            isActive: { type: "boolean" },
+            available: { type: ["string", "null"] },
+          },
         },
       },
       stock: {

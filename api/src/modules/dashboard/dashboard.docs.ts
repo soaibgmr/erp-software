@@ -50,6 +50,30 @@ export const dashboardSchemas = {
           overdueCustomers: { type: "integer" },
         },
       },
+      payables: {
+        type: ["object", "null"],
+        description: "What the shop owes suppliers (null without supplier.view).",
+        properties: { total: money, suppliers: { type: "integer" }, overdue: money },
+      },
+      cashInHand: {
+        type: "object",
+        description: "Expected cash in the drawers of open shifts.",
+        properties: { amount: money, openShifts: { type: "integer" } },
+      },
+      topSellers: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            itemId: { type: "string" },
+            sku: { type: ["string", "null"] },
+            name: { type: "string" },
+            unit: { type: "string" },
+            quantity: { type: "string" },
+            amount: money,
+          },
+        },
+      },
     },
   },
   SalesTrend: {

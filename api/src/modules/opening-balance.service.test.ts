@@ -163,6 +163,8 @@ function invoiceService(detail: InvoiceDetailDto) {
     uow,
     stub<IInvoiceRepository>({
       findDetail: async () => detail,
+      findExchanges: async () => [],
+      returnSerialsToStock: async () => 0,
       lockInvoice: async () => ({
         id: detail.id,
         number: detail.number,

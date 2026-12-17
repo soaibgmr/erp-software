@@ -19,7 +19,7 @@ import {
   tokenSubject,
 } from "@/lib/api-client";
 import type { Me } from "@/lib/types";
-import { meKey } from "./auth-keys";
+import { forgetOfflineMe, meKey, readOfflineMe, rememberOfflineMe } from "./auth-keys";
 
 interface AuthState {
   me: Me | undefined;
@@ -53,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOutLocally = useCallback(() => {
     session.clear();
+    forgetOfflineMe();
     setBranchId(null);
     setHasToken(false);
     queryClient.clear();
@@ -64,8 +65,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const me = await api.get<Me>("/users/me", undefined, signal);
       // Keep the stored branch valid before any page queries run (they send it as x-branch-id).
       if (!me.branches.some((b) => b.id === session.branchId)) session.branchId = me.branches[0]?.id ?? null;
+      rememberOfflineMe(me);
       return me;
     },
+    // Opened without internet: start from the last profile on this computer, so the POS can bill offline.
+    // The server still checks the token and permissions on every request once the bills are sent.
+    initialData: () => (hasToken && typeof navigator !== "undefined" && !navigator.onLine ? readOfflineMe() : undefined),
+    initialDataUpdatedAt: 0,
     enabled: hasToken,
     staleTime: 5 * 60_000,
     retry: (count, err) =>

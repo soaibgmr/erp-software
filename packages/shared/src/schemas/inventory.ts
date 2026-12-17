@@ -100,13 +100,71 @@ export const hsnSacUpdateSchema = patchOf(hsnSacCreateSchema);
 export const vehicleMakeCreateSchema = z.strictObject({ name: requiredText(60) });
 export const vehicleMakeUpdateSchema = patchOf(vehicleMakeCreateSchema);
 
+export const VEHICLE_TYPES = ["TWO_WHEELER", "THREE_WHEELER", "CAR", "COMMERCIAL", "TRACTOR"] as const;
+export type VehicleType = (typeof VEHICLE_TYPES)[number];
+export const VEHICLE_TYPE_LABELS: Record<VehicleType, string> = {
+  TWO_WHEELER: "Two-wheeler",
+  THREE_WHEELER: "Three-wheeler",
+  CAR: "Car / SUV",
+  COMMERCIAL: "Commercial",
+  TRACTOR: "Tractor",
+};
+
+export const FUEL_TYPES = ["PETROL", "DIESEL", "CNG", "ELECTRIC", "HYBRID", "LPG"] as const;
+export type FuelType = (typeof FUEL_TYPES)[number];
+export const FUEL_TYPE_LABELS: Record<FuelType, string> = {
+  PETROL: "Petrol",
+  DIESEL: "Diesel",
+  CNG: "CNG",
+  ELECTRIC: "Electric",
+  HYBRID: "Hybrid",
+  LPG: "LPG",
+};
+
+// Form selects and inputs send "" for "not set".
+const blankToNull = (v: unknown) => (v === "" ? null : v);
+
+const modelYear = z
+  .preprocess(
+    blankToNull,
+    z.coerce.number("Enter a year").int("Enter a year").min(1950, "Enter a year from 1950").max(2100, "Enter a real year").nullable(),
+  )
+  .optional();
+
 export const vehicleModelCreateSchema = z.strictObject({
   makeId: z.uuid("Choose a make"),
   name: requiredText(80),
+  // E.g. "VXi", "ZDi AMT"; the same model name may repeat with a different variant.
+  variant: optionalText(60),
+  vehicleType: z.preprocess(blankToNull, z.enum(VEHICLE_TYPES).nullable()).optional(),
+  fuelType: z.preprocess(blankToNull, z.enum(FUEL_TYPES).nullable()).optional(),
+  yearFrom: modelYear,
+  yearTo: modelYear,
 });
 export const vehicleModelUpdateSchema = patchOf(vehicleModelCreateSchema);
 
 // ---------- Items ----------
+
+export const PART_NUMBER_KINDS = ["OEM", "AFTERMARKET", "SUPERSEDED", "OTHER"] as const;
+export type PartNumberKind = (typeof PART_NUMBER_KINDS)[number];
+export const PART_NUMBER_KIND_LABELS: Record<PartNumberKind, string> = {
+  OEM: "OEM",
+  AFTERMARKET: "Other brand",
+  SUPERSEDED: "Old number",
+  OTHER: "Other",
+};
+
+// Part numbers are matched without spaces, dashes or dots: "16510-M68-K00" = "16510m68k00".
+export function partNumberKey(value: string): string {
+  return value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+}
+
+export const partNumberSchema = z.strictObject({
+  kind: z.enum(PART_NUMBER_KINDS).default("OEM"),
+  number: requiredText(60).refine((v) => partNumberKey(v).length > 0, "Enter letters or digits"),
+  brandName: optionalText(80),
+});
+export type PartNumberInput = z.input<typeof partNumberSchema>;
 
 export const itemBaseSchema = z.strictObject({
   sku: skuSchema,
@@ -126,6 +184,25 @@ export const itemBaseSchema = z.strictObject({
   isActive: z.boolean().default(true),
   barcodes: z.array(barcodeSchema).max(10, "At most 10 barcodes").default([]),
   compatibleModelIds: z.array(z.uuid()).max(300).default([]),
+  // More numbers the part is known by (OEM, other brands' numbers, old numbers); searchable everywhere.
+  partNumbers: z.array(partNumberSchema).max(20, "At most 20 part numbers").default([]),
+  // Parts that can be sold instead of this one (saved both ways).
+  alternateIds: z.array(z.uuid()).max(50, "At most 50 alternates").default([]),
+  // Serial numbers are recorded for every unit sold (batteries, tyres).
+  trackSerials: z.boolean().default(false),
+  // Warranty from the day of sale; 0 = none.
+  warrantyMonths: z.coerce.number("Enter months").int("Whole months").min(0).max(120, "At most 120 months").default(0),
+  // Old parts taken back (scrap batteries): kept in stock, not shown on the POS product grid.
+  isScrap: z.boolean().default(false),
+  // Prices for mechanics, dealers and wholesale customers (null = they pay the sale price).
+  levelPrices: z
+    .strictObject({ MECHANIC: optionalMoneySchema.optional(), DEALER: optionalMoneySchema.optional(), WHOLESALE: optionalMoneySchema.optional() })
+    .default({}),
+  // Lower price from a quantity on (in the item's unit), for every customer.
+  qtyBreaks: z
+    .array(z.strictObject({ minQty: positiveQuantitySchema, price: moneySchema }))
+    .max(5, "At most 5 quantity prices")
+    .default([]),
 });
 
 export interface ItemRuleInput {
@@ -134,7 +211,15 @@ export interface ItemRuleInput {
   gstRate: number;
   taxInclusive: boolean;
   barcodes?: string[];
+  levelPrices?: Partial<Record<"MECHANIC" | "DEALER" | "WHOLESALE", number | null | undefined>>;
+  qtyBreaks?: { minQty: number; price: number }[];
+  unit?: string;
+  trackSerials?: boolean;
+  isScrap?: boolean;
 }
+
+// Units sold in fractions (litres, metres…): such items can't carry one serial number per unit.
+export const MEASURED_UNITS: readonly string[] = ["LTR", "ML", "KG", "GM", "MTR", "FT"];
 
 // Selling price including GST, in paise-free rupees rounded to 2 places.
 export function priceWithTax(salePrice: number, gstRate: number, taxInclusive: boolean): number {
@@ -149,6 +234,27 @@ export function itemRuleIssues(i: ItemRuleInput): { path: string; message: strin
       issues.push({ path: "salePrice", message: `Price with GST (₹${gross.toFixed(2)}) is above the MRP` });
     }
   }
+  // No price the customer can be charged may be above the MRP.
+  if (i.mrp != null && i.mrp > 0) {
+    for (const [level, price] of Object.entries(i.levelPrices ?? {})) {
+      if (price != null && price > 0 && priceWithTax(price, i.gstRate, i.taxInclusive) > i.mrp) {
+        issues.push({ path: `levelPrices.${level}`, message: "Price with GST is above the MRP" });
+      }
+    }
+  }
+  if (i.trackSerials && i.unit && MEASURED_UNITS.includes(i.unit)) {
+    issues.push({ path: "trackSerials", message: "Only items sold in whole units (pieces, sets…) can track serial numbers" });
+  }
+  if (i.trackSerials && i.isScrap) {
+    issues.push({ path: "isScrap", message: "A scrap item (old part taken back) doesn't track serial numbers" });
+  }
+  const breaks = i.qtyBreaks ?? [];
+  if (new Set(breaks.map((b) => b.minQty)).size !== breaks.length) {
+    issues.push({ path: "qtyBreaks", message: "Each quantity can have only one price" });
+  }
+  breaks.forEach((b, n) => {
+    if (b.price >= i.salePrice) issues.push({ path: `qtyBreaks.${n}.price`, message: "Should be lower than the sale price" });
+  });
   if (i.barcodes && new Set(i.barcodes).size !== i.barcodes.length) {
     issues.push({ path: "barcodes", message: "The same barcode is listed twice" });
   }
@@ -194,8 +300,12 @@ export const STOCK_MOVEMENT_TYPES = [
   "SALE",
   "SALE_CANCEL",
   "SALE_RETURN",
-  "PURCHASE", // history only: purchasing was removed (2026-11-10)
+  "PURCHASE",
   "PURCHASE_RETURN",
+  "PURCHASE_CANCEL",
+  "EXCHANGE_IN",
+  "EXCHANGE_CANCEL",
+  "WARRANTY_REPLACEMENT",
 ] as const;
 export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
 
@@ -210,6 +320,10 @@ export const STOCK_MOVEMENT_LABELS: Record<StockMovementType, string> = {
   SALE_RETURN: "Sale return",
   PURCHASE: "Purchase receipt",
   PURCHASE_RETURN: "Purchase return",
+  PURCHASE_CANCEL: "Purchase cancelled",
+  EXCHANGE_IN: "Old part taken in exchange",
+  EXCHANGE_CANCEL: "Exchange cancelled",
+  WARRANTY_REPLACEMENT: "Warranty replacement",
 };
 
 export const stockSettingsSchema = z.strictObject({
@@ -387,3 +501,47 @@ export const orderListUpdateSchema = patchOf(orderListAddSchema.omit({ itemId: t
 export type OrderListAddInput = z.input<typeof orderListAddSchema>;
 export type OrderListAdd = z.output<typeof orderListAddSchema>;
 export type OrderListUpdate = z.output<typeof orderListUpdateSchema>;
+
+// ---------- Vehicle list import ----------
+
+// Matches a code or its label, ignoring case and punctuation: "Two-wheeler", "two_wheeler" and "CAR" all work.
+function enumFromText<T extends string>(values: readonly T[], labels: Record<T, string>) {
+  const norm = (v: string) => v.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  return z.preprocess(
+    (v) => {
+      if (typeof v !== "string" || !v.trim()) return null;
+      const key = norm(v);
+      return values.find((x) => norm(x) === key || norm(labels[x]) === key) ?? v;
+    },
+    z.enum(values as unknown as [T, ...T[]]).nullable(),
+  );
+}
+
+const importYear = z.preprocess(
+  (v) => (v === "" || v == null ? null : v),
+  z.coerce.number("Enter a year").int("Enter a year").min(1950, "Year from 1950").max(2100, "Enter a real year").nullable(),
+);
+
+export const vehicleImportRowSchema = z
+  .object({
+    make: requiredText(60),
+    model: requiredText(80),
+    variant: optionalText(60),
+    vehicleType: enumFromText(VEHICLE_TYPES, VEHICLE_TYPE_LABELS).optional(),
+    fuelType: enumFromText(FUEL_TYPES, FUEL_TYPE_LABELS).optional(),
+    yearFrom: importYear.optional(),
+    yearTo: importYear.optional(),
+  })
+  .refine((r) => r.yearFrom == null || r.yearTo == null || r.yearTo >= r.yearFrom, {
+    path: ["yearTo"],
+    message: "Year to is before year from",
+  });
+export type VehicleImportRow = z.output<typeof vehicleImportRowSchema>;
+
+export const vehicleImportSchema = z.strictObject({
+  rows: z.array(z.record(z.string(), z.unknown())).min(1, "The file has no rows").max(5000, "At most 5,000 rows at a time"),
+});
+
+export const loadCommonVehiclesSchema = z.strictObject({
+  vehicleTypes: z.array(z.enum(VEHICLE_TYPES)).min(1, "Choose at least one kind of vehicle"),
+});

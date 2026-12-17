@@ -14,6 +14,15 @@ export {
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 
+export const vehicleHistoryQuerySchema = z.object({
+  // A full registration or its last digits (at least 3 letters or digits).
+  q: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase().replace(/\s+/g, " "))
+    .refine((v) => v.replace(/[^A-Z0-9]/g, "").length >= 3, "Type at least 3 letters or digits"),
+});
+
 export const listInvoicesQuerySchema = z.object({
   ...paginationQuery,
   search: searchQuery,

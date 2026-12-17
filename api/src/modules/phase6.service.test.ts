@@ -352,11 +352,19 @@ describe("DashboardService", () => {
           returnSgst: "9.00",
           returnIgst: "0.00",
         }),
+        cashInHand: async () => ({ amount: "2500.5", shifts: 2 }),
+        topSellers: async () => [
+          { itemId: "i1", sku: "BRK-1", name: "Brake pad", unit: "PCS", quantity: "4.000", amount: "1200.5" },
+        ],
       }),
       stub<IReportRepository>({
         openInvoices: async () => [
           { partyId: "c1", party: "Ravi", mobile: null, dueDate: addDays(today, -45), owed: "200.00" },
           { partyId: "c2", party: "Anu", mobile: null, dueDate: today, owed: "100.00" },
+        ],
+        openPurchaseBills: async () => [
+          { partyId: "s1", party: "Supplier A", mobile: null, dueDate: addDays(today, -1), owed: "700.00" },
+          { partyId: "s1", party: "Supplier A", mobile: null, dueDate: today, owed: "300.00" },
         ],
       }),
       stub<IBranchRepository>({ findById: async (_businessId, id) => branch(id) }),
@@ -370,5 +378,8 @@ describe("DashboardService", () => {
     expect(s.collected).toMatchObject({ total: "1200.00", percentOfSales: 80 });
     expect(s.gst).toEqual({ taxable: "1171.19", cgst: "105.40", sgst: "105.40", igst: "0.00", total: "210.80" });
     expect(s.receivables).toEqual({ total: "300.00", customers: 2, overdue30: "200.00", overdueCustomers: 1 });
+    expect(s.payables).toEqual({ total: "1000.00", suppliers: 1, overdue: "700.00" });
+    expect(s.cashInHand).toEqual({ amount: "2500.50", openShifts: 2 });
+    expect(s.topSellers[0]).toMatchObject({ name: "Brake pad", amount: "1200.50" });
   });
 });

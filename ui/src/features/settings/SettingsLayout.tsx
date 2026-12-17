@@ -4,7 +4,7 @@ import { useAuth } from "@/app/auth";
 import { PageHeader } from "@/components/ui/Controls";
 import { cn } from "@/lib/utils";
 
-const SETTINGS_TABS: { to: string; label: string; permission: Permission }[] = [
+const SETTINGS_TABS: { to: string; label: string; permission: Permission; ownerOnly?: boolean }[] = [
   { to: "business", label: "Business profile", permission: "settings.manage" },
   { to: "branches", label: "Branches", permission: "branch.manage" },
   { to: "users", label: "Users", permission: "user.manage" },
@@ -12,12 +12,13 @@ const SETTINGS_TABS: { to: string; label: string; permission: Permission }[] = [
   { to: "number-series", label: "Number series", permission: "settings.manage" },
   { to: "billing", label: "Billing & tax", permission: "settings.manage" },
   { to: "audit", label: "Audit log", permission: "audit.view" },
+  { to: "data", label: "Download your data", permission: "settings.manage", ownerOnly: true },
 ];
 
 export function SettingsLayout() {
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const { pathname } = useLocation();
-  const tabs = SETTINGS_TABS.filter((t) => can(t.permission));
+  const tabs = SETTINGS_TABS.filter((t) => can(t.permission) && (!t.ownerOnly || me?.isOwner));
 
   if (pathname.replace(/\/$/, "") === "/settings") {
     return tabs[0] ? <Navigate to={tabs[0].to} replace /> : <Navigate to="/dashboard" replace />;

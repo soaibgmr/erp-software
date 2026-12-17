@@ -14,6 +14,7 @@ import type {
   ListInvoicesQuery,
   PricedCartResult,
   QuoteDtoInput,
+  VehicleHistoryBillDto,
 } from "../invoice.types";
 
 // Resolves a cart against master data and prices it with the shared GST engine.
@@ -53,6 +54,8 @@ export interface IInvoiceService {
   cancel(auth: AuthContext, id: string, reason: string): Promise<InvoiceDetailDto>;
   // Corrects the optional vehicle number after billing (not a GST field); null clears it. Audited.
   setVehicleNumber(auth: AuthContext, id: string, vehicleNumber: string | null): Promise<InvoiceDetailDto>;
+  // Bills for a vehicle across every branch the user can see.
+  vehicleHistory(auth: AuthContext, q: string): Promise<VehicleHistoryBillDto[]>;
 }
 
 // A customer's old dues entered at go-live (an OPENING_BALANCE invoice).

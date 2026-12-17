@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { ArrowRight, BarChart3, BookOpen, FileSpreadsheet, Landmark, Package } from "lucide-react";
+import { ArrowRight, BarChart3, BookOpen, FileSpreadsheet, Landmark, Package, ShoppingCart } from "lucide-react";
 import {
   REPORT_GROUPS,
   REPORTS,
@@ -20,6 +20,7 @@ import { monthStart, today } from "./dates";
 
 const groupIcon: Record<ReportGroup, typeof BarChart3> = {
   Sales: BarChart3,
+  Purchases: ShoppingCart,
   GST: Landmark,
   Stock: Package,
 };
@@ -31,15 +32,17 @@ const VOUCHER_LABELS: Record<TallyVoucherKind, string> = {
 
 // Reports index (PRD M10): every report by group, plus the Tally export.
 export function ReportsPage() {
-  const { branch } = useAuth();
+  const { branch, can } = useAuth();
+  // Cost and supplier reports need their own permission on top of report.view.
+  const visible = REPORTS.filter((r) => !r.permission || can(r.permission));
   return (
     <>
       <PageHeader
         title="Reports"
-        description={`Sales, GST and stock reports${branch ? ` for ${branch.name} or all branches` : ""}.`}
+        description={`Sales, purchase, GST and stock reports${branch ? ` for ${branch.name} or all branches` : ""}.`}
       />
       <div className="grid gap-6 lg:grid-cols-2">
-        {REPORT_GROUPS.map((group) => {
+        {REPORT_GROUPS.filter((g) => visible.some((r) => r.group === g)).map((group) => {
           const Icon = groupIcon[group];
           return (
             <Card key={group}>
@@ -52,20 +55,22 @@ export function ReportsPage() {
                 }
               />
               <ul className="p-2">
-                {REPORTS.filter((r) => r.group === group).map((r) => (
-                  <li key={r.name}>
-                    <Link
-                      to={`/reports/${r.name}`}
-                      className="flex items-center gap-3 rounded-input px-4 py-3 hover:bg-navy-50"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium text-ink">{r.title}</span>
-                        <span className="block text-helper text-slate">{r.description}</span>
-                      </span>
-                      <ArrowRight className="size-4 shrink-0 text-slate" />
-                    </Link>
-                  </li>
-                ))}
+                {visible
+                  .filter((r) => r.group === group)
+                  .map((r) => (
+                    <li key={r.name}>
+                      <Link
+                        to={`/reports/${r.name}`}
+                        className="flex items-center gap-3 rounded-input px-4 py-3 hover:bg-navy-50"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium text-ink">{r.title}</span>
+                          <span className="block text-helper text-slate">{r.description}</span>
+                        </span>
+                        <ArrowRight className="size-4 shrink-0 text-slate" />
+                      </Link>
+                    </li>
+                  ))}
               </ul>
             </Card>
           );

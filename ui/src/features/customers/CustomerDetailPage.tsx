@@ -1,8 +1,15 @@
 import { useState } from "react";
 import type { Customer } from "@/lib/types";
 import { Link, useNavigate, useParams } from "react-router";
-import { FileText, NotebookPen, Pencil } from "lucide-react";
-import { CUSTOMER_TYPE_LABELS, formatINR, formatMobile, stateName } from "@erp-software/shared";
+import { FileText, MessageCircle, NotebookPen, Pencil } from "lucide-react";
+import {
+  CUSTOMER_TYPE_LABELS,
+  duesReminderMessage,
+  formatINR,
+  formatMobile,
+  PRICE_LEVEL_LABELS,
+  stateName,
+} from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -16,9 +23,12 @@ import { useCustomerCredit, useInvoices } from "@/features/invoices/api";
 import { InvoiceStatusBadge } from "@/features/invoices/components/common";
 import { Pagination } from "@/components/ui/DataTable";
 import { errorMessage, formatDate, formatDateTime } from "@/lib/utils";
+import { useBusiness } from "@/features/settings/api";
+import { openWhatsApp } from "@/lib/whatsapp";
 import { useCustomer, useDeleteCustomer } from "./api";
 import { customerTypeTone } from "./tones";
 import { OldDuesDialog } from "./OldDuesDialog";
+import { CustomerStatementCard } from "./CustomerStatementCard";
 
 export function CustomerDetailPage() {
   const { id } = useParams();
@@ -115,12 +125,17 @@ export function CustomerDetailPage() {
                     label: "Place of supply",
                     value: c.stateCode ? `${c.stateCode} · ${stateName(c.stateCode)}` : "Same as branch",
                   },
+                  { label: "Price level", value: PRICE_LEVEL_LABELS[c.priceLevel] },
+                  ...(c.type === "MECHANIC"
+                    ? [{ label: "Commission on referred bills", value: `${Number(c.commissionPercent)}%` }]
+                    : []),
                   { label: "Notes", value: c.notes },
                   { label: "Added", value: formatDateTime(c.createdAt) },
                 ]}
               />
             </CardBody>
           </Card>
+          <CustomerStatementCard customerId={c.id} />
         </div>
         <div className="space-y-6">
           <Card>
@@ -163,10 +178,12 @@ function CreditSummary({ customer }: { customer: Customer }) {
   const { can } = useAuth();
   const allowed = can("invoice.view", "invoice.create", "pos.use");
   const credit = useCustomerCredit(allowed ? customer.id : undefined);
+  const business = useBusiness();
   if (!allowed) return null;
   if (credit.isPending) return <Skeleton className="h-10 w-full rounded-input" />;
   if (!credit.data) return null;
   const owed = Number(credit.data.outstanding);
+  const shopName = business.data ? (business.data.tradeName ?? business.data.legalName) : "our shop";
   return (
     <div className="space-y-3 border-t border-border pt-3">
       <div className="flex justify-between text-body">
@@ -180,6 +197,28 @@ function CreditSummary({ customer }: { customer: Customer }) {
           <span className="text-slate">Can still owe</span>
           <span className="font-semibold tabular">{formatINR(credit.data.availableCredit, { exact: true })}</span>
         </div>
+      )}
+      {owed > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full"
+          icon={<MessageCircle className="size-4" />}
+          onClick={() =>
+            openWhatsApp(
+              customer.mobile,
+              duesReminderMessage({
+                shopName,
+                customerName: customer.name,
+                outstanding: owed,
+                upiId: business.data?.upiId,
+                shopPhone: business.data?.phone,
+              }),
+            )
+          }
+        >
+          Send dues reminder on WhatsApp
+        </Button>
       )}
     </div>
   );

@@ -1,10 +1,22 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Minus, Percent, Plus, ShoppingCart, Tag, Trash2, UserRound } from "lucide-react";
+import {
+  AlertTriangle,
+  Barcode,
+  BatteryCharging,
+  Minus,
+  Percent,
+  Plus,
+  ShoppingCart,
+  Tag,
+  Trash2,
+  UserRound,
+} from "lucide-react";
 import {
   cleanVehicleNumber,
   formatINR,
   formatMobile,
   formatQty,
+  PRICE_LEVEL_LABELS,
   sellUnitsFor,
   VEHICLE_NUMBER_MAX,
   VEHICLE_NUMBER_PATTERN,
@@ -20,10 +32,14 @@ import { Kbd } from "@/components/ui/Kbd";
 import { Modal } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/States";
 import { useCustomerCredit } from "@/features/invoices/api";
+import { useGstinCheck } from "@/features/einvoice/api";
 import type { CustomerCredit } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { lineKey, qtyOf, type CartAction, type CartState } from "./cart";
+import { exchangeTotalPaise, lineKey, qtyOf, type CartAction, type CartState } from "./cart";
+import { ExchangeDialog } from "./ExchangeDialog";
+import { SerialsDialog } from "./SerialsDialog";
 import { MODES, type PosMode } from "./modes";
+import { ReferralBox } from "./ReferralBox";
 
 const inr = (paise: number) => formatINR(paise / 100, { exact: true });
 
@@ -45,6 +61,8 @@ export function CartPanel({
   onLineDiscount,
   billDiscountOpen,
   onBillDiscount,
+  serialsKey,
+  onSerials,
 }: {
   cart: CartState;
   dispatch: (a: CartAction) => void;
@@ -63,7 +81,13 @@ export function CartPanel({
   onLineDiscount: (key: string | null) => void;
   billDiscountOpen: boolean;
   onBillDiscount: (open: boolean) => void;
+  /** Line whose serial numbers are being entered. */
+  serialsKey: string | null;
+  onSerials: (key: string | null) => void;
 }) {
+  const [exchangeOpen, setExchangeOpen] = useState(false);
+  const exchangePaise = exchangeTotalPaise(cart);
+  const serialsLine = cart.lines.find((l) => lineKey(l) === serialsKey);
   const editing = lineDiscountKey;
   const setEditing = onLineDiscount;
   const billOpen = billDiscountOpen;
@@ -78,7 +102,10 @@ export function CartPanel({
   const editingLine = cart.lines.find((l) => lineKey(l) === editing);
 
   return (
-    <aside className="flex min-h-0 flex-col rounded-card border border-border bg-surface" aria-label="Cart">
+    <aside
+      className="flex min-h-0 flex-col overflow-y-auto rounded-card border border-border bg-surface"
+      aria-label="Cart"
+    >
       <CustomerBox customer={cart.customer} onChange={(customer) => dispatch({ type: "setCustomer", customer })} />
       {cart.customer && (
         <VehicleNumberBox
@@ -86,8 +113,15 @@ export function CartPanel({
           onChange={(vehicleNumber) => dispatch({ type: "setVehicleNumber", vehicleNumber })}
         />
       )}
+      {cart.customer && (
+        <ReferralBox
+          value={cart.referredBy}
+          customerId={cart.customer.id}
+          onChange={(referredBy) => dispatch({ type: "setReferredBy", referredBy })}
+        />
+      )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-[148px] flex-1 overflow-y-auto">
         {cart.lines.length === 0 ? (
           <EmptyState
             icon={ShoppingCart}
@@ -97,7 +131,7 @@ export function CartPanel({
                 ? "Scan a barcode or tap a product to add it."
                 : "First enter the customer's mobile or email above, then add products."
             }
-            className="py-10"
+            className="py-6"
           />
         ) : (
           <ul className="divide-y divide-border">
@@ -190,6 +224,24 @@ export function CartPanel({
                       <Tag className="size-3.5" />
                       {l.discount > 0 ? `−${formatINR(l.discount, { exact: true })}` : "Discount"}
                     </button>
+                    {l.trackSerials && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSerials(key);
+                        }}
+                        className={cn(
+                          "inline-flex h-8 items-center gap-1 rounded-input px-2 text-helper",
+                          (l.serials?.length ?? 0) === qty
+                            ? "font-medium text-success hover:bg-success-50"
+                            : "font-medium text-warning hover:bg-warning-50",
+                        )}
+                      >
+                        <Barcode className="size-3.5" />
+                        Serial nos. {l.serials?.length ?? 0}/{qty}
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={`Remove ${l.name}`}
@@ -211,50 +263,75 @@ export function CartPanel({
         )}
       </div>
 
-      <div className="border-t border-border px-4 py-3">
-        <dl className="space-y-1.5 text-body">
+      <div className="border-t border-border px-4 py-2.5">
+        <dl className="space-y-1 text-body">
           <Row
             label={`Subtotal (${formatQty(units)} ${units === 1 ? "item" : "items"})`}
             value={inr(totals.grossPaise)}
           />
-          <div className="flex items-center justify-between">
-            <dt>
-              <button
-                type="button"
-                onClick={() => setBillOpen(true)}
-                className="inline-flex items-center gap-1 text-navy-700 hover:underline"
-              >
-                <Percent className="size-3.5" /> Discount
+          {totals.discountPaise > 0 && (
+            <div className="flex items-center justify-between">
+              <dt className="text-ink">
+                Discount
                 {cart.billDiscount?.value ? (
                   <span className="text-slate">
                     {" "}
                     ({cart.billDiscount.type === "PERCENT" ? `${cart.billDiscount.value}% on bill` : "on bill"})
                   </span>
                 ) : null}
-              </button>
-            </dt>
-            <dd className={cn("tabular", totals.discountPaise > 0 ? "text-success" : "text-slate")}>
-              {totals.discountPaise > 0 ? `−${inr(totals.discountPaise)}` : inr(0)}
-            </dd>
-          </div>
+              </dt>
+              <dd className="text-success tabular">−{inr(totals.discountPaise)}</dd>
+            </div>
+          )}
           {supplyType === "INTRA_STATE" ? (
-            <>
-              <Row label="CGST" value={inr(totals.cgstPaise)} muted />
-              <Row label="SGST" value={inr(totals.sgstPaise)} muted />
-            </>
+            <Row
+              label="GST (CGST + SGST)"
+              title={`CGST ${inr(totals.cgstPaise)} + SGST ${inr(totals.sgstPaise)}`}
+              value={inr(totals.cgstPaise + totals.sgstPaise)}
+              muted
+            />
           ) : (
             <Row label="IGST" value={inr(totals.igstPaise)} muted />
           )}
-          <Row
-            label="Round off"
-            value={`${totals.roundOffPaise > 0 ? "+" : totals.roundOffPaise < 0 ? "−" : ""}${inr(Math.abs(totals.roundOffPaise))}`}
-            muted
-          />
+          {totals.roundOffPaise !== 0 && (
+            <Row
+              label="Round off"
+              value={`${totals.roundOffPaise > 0 ? "+" : "−"}${inr(Math.abs(totals.roundOffPaise))}`}
+              muted
+            />
+          )}
+          {exchangePaise > 0 && <Row label="Old part exchange" value={`−${inr(exchangePaise)}`} />}
         </dl>
-        <div className="mt-3 flex items-baseline justify-between border-t border-border pt-3">
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-helper">
+          <button
+            type="button"
+            onClick={() => setBillOpen(true)}
+            disabled={!cart.lines.length}
+            className="inline-flex items-center gap-1 font-medium text-navy-700 hover:underline disabled:opacity-40"
+          >
+            <Percent className="size-3.5" /> {cart.billDiscount?.value ? "Change discount" : "Discount on bill"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setExchangeOpen(true)}
+            disabled={!cart.lines.length}
+            className="inline-flex items-center gap-1 font-medium text-navy-700 hover:underline disabled:opacity-40"
+          >
+            <BatteryCharging className="size-3.5" /> Old part exchange
+          </button>
+        </div>
+        <div className="mt-2 flex items-baseline justify-between border-t border-border pt-2">
           <span className="text-card font-semibold text-ink">Total payable</span>
           <span className="text-kpi font-bold text-ink tabular">{formatINR(totals.totalPaise / 100)}</span>
         </div>
+        {exchangePaise > 0 && (
+          <div className="mt-1.5 flex items-baseline justify-between">
+            <span className="text-body font-semibold text-ink">To collect</span>
+            <span className="text-card font-bold text-ink tabular">
+              {formatINR(Math.max(totals.totalPaise - exchangePaise, 0) / 100)}
+            </span>
+          </div>
+        )}
         {approvalNote && (
           <p className="mt-2 rounded-input bg-warning-50 px-3 py-2 text-helper text-warning">{approvalNote}</p>
         )}
@@ -267,7 +344,7 @@ export function CartPanel({
         )}
       </div>
 
-      <div className="space-y-3 border-t border-border p-4">
+      <div className="space-y-2.5 border-t border-border p-3">
         <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Payment mode">
           {MODES.map((m, i) => {
             const disabled = m.value === "CREDIT" && !cart.customer;
@@ -278,17 +355,16 @@ export function CartPanel({
                 role="radio"
                 aria-checked={mode === m.value}
                 disabled={disabled}
-                title={disabled ? "Add the customer first to let them pay later" : `Alt+${i + 1}`}
+                title={disabled ? "Add the customer first to let them pay later" : `${m.label} (Alt+${i + 1})`}
                 onClick={() => onMode(m.value)}
                 className={cn(
-                  "h-10 rounded-input border text-body font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                  "h-9 rounded-input border text-body font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40",
                   mode === m.value
                     ? "border-navy-900 bg-navy-900 text-white"
                     : "border-border text-navy-700 hover:bg-navy-50",
                 )}
               >
-                <span className="block leading-tight">{m.label}</span>
-                <span className="block text-[10px] leading-tight font-medium opacity-60">Alt+{i + 1}</span>
+                {m.label}
               </button>
             );
           })}
@@ -303,7 +379,7 @@ export function CartPanel({
           loadingText="Saving…"
           onClick={onCharge}
         >
-          Charge {formatINR(totals.totalPaise / 100)}
+          Charge {formatINR(Math.max(totals.totalPaise - exchangePaise, 0) / 100)}
           <Kbd className="ml-2 border-0 bg-navy-900/10">F12</Kbd>
         </Button>
       </div>
@@ -319,6 +395,27 @@ export function CartPanel({
           setEditing(null);
         }}
       />
+      <SerialsDialog
+        open={Boolean(serialsLine)}
+        name={serialsLine?.name ?? ""}
+        quantity={serialsLine ? qtyOf(serialsLine) : 0}
+        value={serialsLine?.serials ?? []}
+        onClose={() => onSerials(null)}
+        onSave={(serials) => {
+          if (serialsKey) dispatch({ type: "setSerials", key: serialsKey, serials });
+          onSerials(null);
+        }}
+      />
+      <ExchangeDialog
+        open={exchangeOpen}
+        value={cart.exchanges}
+        maxValue={totals.totalPaise / 100}
+        onClose={() => setExchangeOpen(false)}
+        onSave={(exchanges) => {
+          dispatch({ type: "setExchanges", exchanges });
+          setExchangeOpen(false);
+        }}
+      />
       <BillDiscountModal
         open={billOpen}
         value={cart.billDiscount}
@@ -332,9 +429,9 @@ export function CartPanel({
   );
 }
 
-function Row({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
+function Row({ label, value, muted, title }: { label: string; value: string; muted?: boolean; title?: string }) {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex items-center justify-between" title={title}>
       <dt className={muted ? "text-slate" : "text-ink"}>{label}</dt>
       <dd className={cn("tabular", muted ? "text-slate" : "text-ink")}>{value}</dd>
     </div>
@@ -364,22 +461,53 @@ function CustomerBox({
 }) {
   if (!customer) return null;
   return (
-    <div className="flex items-center gap-3 border-b border-border px-4 py-3">
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-navy-50 text-navy-700">
-        <UserRound className="size-4" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-body font-semibold text-ink">{customer.name}</p>
-        <p className="truncate text-helper text-slate tabular">
-          {[formatMobile(customer.mobile), customer.email, customer.gstin].filter(Boolean).join(" · ")}
-        </p>
+    <div className="border-b border-border">
+      <div className="flex items-center gap-3 px-4 py-2.5">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-navy-50 text-navy-700">
+          <UserRound className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-body font-semibold text-ink">{customer.name}</p>
+          <p className="truncate text-helper text-slate tabular">
+            {[formatMobile(customer.mobile), customer.gstin && `GSTIN ${customer.gstin}`].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        {customer.priceLevel !== "RETAIL" && <Badge tone="info">{PRICE_LEVEL_LABELS[customer.priceLevel]}</Badge>}
+        {Number(customer.outstanding) > 0 && (
+          <Badge tone="warning" className="whitespace-nowrap">
+            Owes {formatINR(customer.outstanding)}
+          </Badge>
+        )}
+        <Button size="sm" variant="outline" onClick={() => onChange(null)}>
+          Change
+        </Button>
       </div>
-      {Number(customer.outstanding) > 0 && <Badge tone="warning">Owes {formatINR(customer.outstanding)}</Badge>}
-      <Button size="sm" variant="outline" onClick={() => onChange(null)}>
-        Change
-      </Button>
+      {customer.gstin && <GstinCheckLine gstin={customer.gstin} />}
     </div>
   );
+}
+
+// B2B bills: the GSTIN's check digit, and (with a GST provider connected) its status on the GST portal.
+function GstinCheckLine({ gstin }: { gstin: string }) {
+  const { data } = useGstinCheck(gstin);
+  if (!data) return null;
+  if (!data.valid)
+    return (
+      <p className="px-4 pb-2 text-helper text-danger">
+        GSTIN {gstin} looks wrong: {data.reason}. Fix it on the customer before billing.
+      </p>
+    );
+  if (data.portal && data.portal.status.toLowerCase() !== "active")
+    return (
+      <p className="px-4 pb-2 text-helper text-danger">
+        GSTIN {gstin} is {data.portal.status} on the GST portal. The customer can't claim tax on this bill.
+      </p>
+    );
+  return data.portal ? (
+    <p className="truncate px-4 pb-2 text-helper text-success">
+      GSTIN active · {data.portal.tradeName ?? data.portal.legalName}
+    </p>
+  ) : null;
 }
 
 // Optional vehicle number for the bill: the full number or just the last digits.
@@ -398,10 +526,10 @@ function VehicleNumberBox({ value, onChange }: { value: string; onChange: (v: st
           maxLength={20}
           autoComplete="off"
           spellCheck={false}
-          placeholder="KL 07 AB 1234 or 1234 (optional)"
+          placeholder="Optional, e.g. KL07AB1234 or 1234"
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? "pos-vehicle-number-error" : undefined}
-          className={cn("h-8 uppercase", invalid && "border-danger")}
+          className={cn("h-8 placeholder:normal-case uppercase", invalid && "border-danger")}
           onChange={(e) => onChange(e.target.value.toUpperCase())}
           // A full number is shown the way it will print (KL 07 CB 4412).
           onBlur={() => !invalid && onChange(cleaned ?? "")}

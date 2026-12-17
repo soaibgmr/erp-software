@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CustomerType } from "@erp-software/shared";
 import { api } from "@/lib/api-client";
-import type { Customer } from "@/lib/types";
+import type { Customer, CustomerLedger } from "@/lib/types";
 
 export interface CustomerFilters {
   page: number;
@@ -50,3 +50,22 @@ export function useDeleteCustomer() {
     onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
   });
 }
+
+export interface StatementFilters {
+  from?: string;
+  to?: string;
+  // A branch id or "all" (default: every branch you can see).
+  branchId?: string;
+}
+
+export function useCustomerLedger(id: string | undefined, filters: StatementFilters) {
+  return useQuery({
+    queryKey: [...customerKeys.all, "ledger", id ?? "", filters] as const,
+    queryFn: ({ signal }) => api.get<CustomerLedger>(`/customers/${id}/ledger`, { ...filters }, signal),
+    enabled: Boolean(id),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export const downloadCustomerLedger = (id: string, filters: StatementFilters, format: "csv" | "xlsx") =>
+  api.download(`/customers/${id}/ledger`, { ...filters, format });

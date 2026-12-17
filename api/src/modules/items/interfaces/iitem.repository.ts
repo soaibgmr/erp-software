@@ -20,6 +20,7 @@ export interface IItemRepository {
     codes: string[],
     excludeId?: string,
   ): Promise<{ code: string; itemId: string; itemName: string }[]>;
+  countActiveItems(businessId: string, ids: string[]): Promise<number>;
   countActiveModels(businessId: string, ids: string[]): Promise<number>;
   create(businessId: string, data: ItemWriteData, db?: Db): Promise<{ id: string }>;
   // Replaces barcodes / compatibility when they are given.

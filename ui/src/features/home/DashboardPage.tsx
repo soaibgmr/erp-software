@@ -173,6 +173,11 @@ function Dashboard() {
         )}
       </div>
 
+      <Card className="mt-6">
+        <CardHeader title="Top sellers" subtitle={`By value, ${DASHBOARD_RANGE_LABELS[range].toLowerCase()}`} />
+        <TopSellers data={summary.data} />
+      </Card>
+
       {canInvoices && (
         <Card className="mt-6">
           <CardHeader
@@ -305,7 +310,51 @@ function Kpis({
           </>
         }
       />
+      <KpiCard
+        label="Cash in hand"
+        value={inr(data.cashInHand.amount)}
+        sub={
+          data.cashInHand.openShifts
+            ? `In ${data.cashInHand.openShifts} open ${data.cashInHand.openShifts === 1 ? "shift" : "shifts"} (opening cash + cash taken)`
+            : "No shift open"
+        }
+      />
+      {data.payables && (
+        <KpiCard
+          label="You owe suppliers"
+          value={inr(data.payables.total)}
+          badge={Number(data.payables.overdue) > 0 && <Badge tone="danger">{inr(data.payables.overdue)} overdue</Badge>}
+          sub={`${data.payables.suppliers} ${data.payables.suppliers === 1 ? "supplier" : "suppliers"}`}
+        />
+      )}
     </div>
+  );
+}
+
+function TopSellers({ data }: { data: DashboardSummary | undefined }) {
+  if (!data) return <Skeleton className="mx-6 my-5 h-32" />;
+  if (!data.topSellers.length) return <p className="px-6 py-5 text-body text-slate">No items sold in this period.</p>;
+  const max = Number(data.topSellers[0]!.amount) || 1;
+  return (
+    <ol className="divide-y divide-border">
+      {data.topSellers.map((t, i) => (
+        <li key={t.itemId} className="flex items-center gap-4 px-6 py-3">
+          <span className="w-5 text-helper text-slate tabular">{i + 1}</span>
+          <div className="min-w-0 flex-1">
+            <Link to={`/inventory/items/${t.itemId}`} className="block truncate font-medium text-ink hover:underline">
+              {t.name}
+            </Link>
+            <div className="mt-1 h-1.5 rounded-full bg-navy-50">
+              <div className="h-1.5 rounded-full bg-navy-600" style={{ width: `${(Number(t.amount) / max) * 100}%` }} />
+            </div>
+          </div>
+          <span className="text-helper text-slate tabular">
+            {formatQty(t.quantity)} {t.unit.toLowerCase()}
+          </span>
+          <span className="w-24 text-right tabular">{inr(t.amount)}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 

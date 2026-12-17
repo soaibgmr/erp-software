@@ -1,8 +1,17 @@
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ChevronDown, Pencil, Printer, Undo2 } from "lucide-react";
-import { formatINR, formatMobile, formatQty, PAYMENT_METHOD_LABELS, stateName } from "@erp-software/shared";
+import { ChevronDown, MessageCircle, Pencil, Printer, Undo2 } from "lucide-react";
+import {
+  billMessage,
+  formatINR,
+  formatMobile,
+  formatQty,
+  PAYMENT_METHOD_LABELS,
+  stateName,
+} from "@erp-software/shared";
+import { openWhatsApp } from "@/lib/whatsapp";
 import { useAuth } from "@/app/auth";
+import { openPrintTab } from "@/lib/print";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { DescriptionList, PageHeader } from "@/components/ui/Controls";
@@ -10,13 +19,15 @@ import { Menu } from "@/components/ui/Menu";
 import { EmptyState, ErrorBanner, Skeleton } from "@/components/ui/States";
 import type { InvoiceDetail, Payment } from "@/lib/types";
 import { cn, errorMessage, formatDate, formatDateTime } from "@/lib/utils";
-import { useSettings } from "@/features/settings/api";
+import { useBusiness, useSettings } from "@/features/settings/api";
 import { useInvoice } from "../api";
 import { CancelInvoiceDialog } from "../components/CancelInvoiceDialog";
 import { VehicleNumberDialog } from "../components/VehicleNumberDialog";
 import { InvoiceStatusBadge } from "../components/common";
 import { printMenuItems } from "../components/print-actions";
 import { CollectPaymentDialog, ReversePaymentDialog } from "../components/PaymentDialogs";
+import { EdocCard } from "@/features/einvoice/EdocCard";
+import { needsEdocCard } from "@/features/einvoice/edoc-utils";
 
 const money = (v: string | number) => formatINR(v, { exact: true });
 
@@ -26,6 +37,7 @@ export function InvoiceDetailPage() {
   const { can } = useAuth();
   const query = useInvoice(id);
   const settings = useSettings();
+  const business = useBusiness();
   const [collecting, setCollecting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reversing, setReversing] = useState<Payment | null>(null);
@@ -84,8 +96,35 @@ export function InvoiceDetailPage() {
                     Print <ChevronDown className="size-4" />
                   </Button>
                 )}
-                items={printMenuItems(inv.id, settings.data?.print.defaultFormat)}
+                items={[
+                  ...printMenuItems(inv.id, settings.data?.print.defaultFormat),
+                  { label: "Pick list (by shelf/bin)", onSelect: () => openPrintTab(`/print/pick-list/${inv.id}`) },
+                ]}
               />
+            )}
+            {!cancelled && (
+              <Button
+                variant="outline"
+                icon={<MessageCircle className="size-4" />}
+                title="Send this bill to the customer on WhatsApp"
+                onClick={() =>
+                  openWhatsApp(
+                    inv.customerMobile,
+                    billMessage({
+                      shopName: business.data ? (business.data.tradeName ?? business.data.legalName) : inv.branch.name,
+                      customerName: inv.customerName,
+                      number: inv.number,
+                      date: formatDate(inv.invoiceDate),
+                      total: Number(inv.grandTotal),
+                      balanceDue: due,
+                      dueDate: inv.dueDate ? formatDate(inv.dueDate) : null,
+                      upiId: business.data?.upiId,
+                    }),
+                  )
+                }
+              >
+                WhatsApp
+              </Button>
             )}
             {!cancelled && !oldDues && can("invoice.cancel") && (
               <Button
@@ -179,6 +218,21 @@ export function InvoiceDetailPage() {
                           ),
                         },
                       ]),
+                  ...(inv.referredBy
+                    ? [
+                        {
+                          label: "Sent by",
+                          value: (
+                            <Link to={`/customers/${inv.referredBy.id}`} className="text-navy-700 hover:underline">
+                              {inv.referredBy.name}
+                              {inv.referralCommissionPercent &&
+                                Number(inv.referralCommissionPercent) > 0 &&
+                                ` · ${Number(inv.referralCommissionPercent)}% commission`}
+                            </Link>
+                          ),
+                        },
+                      ]
+                    : []),
                   { label: "GSTIN", value: inv.customerGstin },
                   { label: "Address", value: inv.customerAddress },
                   ...(oldDues
@@ -280,6 +334,8 @@ export function InvoiceDetailPage() {
             </CardBody>
           </Card>
 
+          {!oldDues && needsEdocCard(inv) && <EdocCard invoice={inv} />}
+
           <Card>
             <CardHeader title="Details" />
             <CardBody>
@@ -373,6 +429,12 @@ function LinesTable({ invoice }: { invoice: InvoiceDetail }) {
                     {l.sku ? <span className="font-mono">{l.sku}</span> : "Labour"}
                     {l.taxInclusive && " · price incl. GST"}
                   </p>
+                  {l.serials?.length ? (
+                    <p className="text-helper text-slate">
+                      Serial no. <span className="font-mono">{l.serials.map((s) => s.serial).join(", ")}</span>
+                      {l.serials[0]!.warrantyUntil && ` · warranty till ${formatDate(l.serials[0]!.warrantyUntil)}`}
+                    </p>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3 text-slate">{l.hsnSac ?? "—"}</td>
                 <td className="px-4 py-3 text-right tabular">

@@ -163,6 +163,17 @@ export function ShiftReportPage() {
                 { label: "Opened", value: formatDateTime(s.openedAt) },
                 { label: "Closed", value: closed ? formatDateTime(s.closedAt) : "Still open" },
                 { label: "Close note", value: s.closeNote },
+                ...(s.cashNotes
+                  ? [
+                      {
+                        label: "Cash counted by notes",
+                        value: Object.entries(s.cashNotes)
+                          .sort(([a], [b]) => Number(b) - Number(a))
+                          .map(([d, n]) => `₹${d} × ${n}`)
+                          .join(", "),
+                      },
+                    ]
+                  : []),
               ]}
             />
           </CardBody>

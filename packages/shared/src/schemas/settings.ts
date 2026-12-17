@@ -19,6 +19,8 @@ export const taxSettingsSchema = z.strictObject({
     .trim()
     .regex(/^\d{4,8}$/, "4–8 digits")
     .default("998714"),
+  // E-invoicing (IRN) is required once turnover crosses the government limit; off for smaller shops.
+  einvoiceEnabled: z.boolean().default(false),
 });
 
 // Bill paper sizes. `param` is the ?format= value of the /print/invoice route.
@@ -54,6 +56,8 @@ export const posSettingsSchema = z.strictObject({
   maxDiscountPercent: z.coerce.number().min(0).max(100).default(5),
   defaultPaymentMode: z.enum(PAYMENT_MODES).default("CASH"),
   autoPrintAfterCharge: z.boolean().default(false),
+  // Refuse a bill line whose price with GST (before discounts) is above the item's MRP.
+  blockAboveMrp: z.boolean().default(true),
 });
 
 export const inventorySettingsSchema = z.strictObject({

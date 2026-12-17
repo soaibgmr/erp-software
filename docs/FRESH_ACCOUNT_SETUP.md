@@ -71,12 +71,14 @@ Keep these in a password manager, not in the repo.
 | 16 | Platform admin email + password (password ≥ 12 chars, not an example value like `change-me`) | [HUMAN] | seed (`SEED_PLATFORM_ADMIN_*`) |
 | 17 | Optional: SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`), `PLATFORM_ADMIN_NOTIFY_EMAIL` | [HUMAN] | Vercel API |
 | 18 | Optional: `SENTRY_DSN` (API), `VITE_SENTRY_DSN` (UI), `VITE_APP_NAME`, `VITE_CONTACT_EMAIL`, `APP_NAME` | [HUMAN] | Vercel |
+| 19 | `BACKUP_PASSPHRASE` (live only, long random string). The human keeps a copy in the password manager: it is the only way to open the encrypted backup CI takes before each live migration (`docs/BACKUP_AND_RESTORE.md`) | [AGENT] generates | GitHub secret `production` |
 
 Generate secrets (run once per value):
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"   # JWT_SECRET
 node -e "console.log(require('crypto').randomUUID())"                     # CLIENT_ID
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" # BACKUP_PASSPHRASE
 ```
 
 **Database URL format** (Supabase gives these under **Connect**; keep `sslmode=require`):
@@ -101,6 +103,7 @@ If the old URLs used `sslmode=verify-full&sslrootcert=certs/supabase-ca.crt`, do
 2. Save each project's database password.
 3. For each project: **Connect** → copy the **Transaction pooler** URL (port 6543) and the **Session pooler** URL (port 5432). These are inputs 2–5.
 4. Do **not** create any tables.
+5. Put the **live** project on the **Pro** plan and turn on **Point-in-Time Recovery** (Project Settings → Add-ons). This is the main backup of the shops' bills; the free plan has no usable backups. Staging can stay on the free plan.
 
 ✅ Check [AGENT]: both direct URLs connect:
 
@@ -197,7 +200,7 @@ New repo → Settings → **Environments**:
 
 | Environment | Deployment branch rule | Secrets |
 |---|---|---|
-| `production` | Selected branches → `main` | `DIRECT_URL` = **live** session pooler (input 3), `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID_API`, `VERCEL_PROJECT_ID_UI` |
+| `production` | Selected branches → `main` | `DIRECT_URL` = **live** session pooler (input 3), `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID_API`, `VERCEL_PROJECT_ID_UI`, `BACKUP_PASSPHRASE` (input 19) |
 | `staging` | Selected branches → `dev` | `DIRECT_URL` = **staging** session pooler (input 5), same four Vercel values |
 
 The names must be exactly these (`.github/workflows/ci.yml` reads them). With the `gh` CLI (logged in to the new account):
@@ -208,12 +211,13 @@ gh secret set VERCEL_TOKEN          --env staging    --body "<token>"
 gh secret set VERCEL_ORG_ID         --env staging    --body "<team id>"
 gh secret set VERCEL_PROJECT_ID_API --env staging    --body "<api project id>"
 gh secret set VERCEL_PROJECT_ID_UI  --env staging    --body "<ui project id>"
-# repeat with --env production and the LIVE DIRECT_URL
+# repeat with --env production and the LIVE DIRECT_URL, then:
+gh secret set BACKUP_PASSPHRASE     --env production --body "<input 19>"
 ```
 
 (Create the environments first in the web UI, or with `gh api -X PUT repos/<owner>/<repo>/environments/staging`.)
 
-✅ Check: `gh secret list --env staging` and `gh secret list --env production` each list the five names.
+✅ Check: `gh secret list --env staging` lists the five names; `gh secret list --env production` lists those five plus `BACKUP_PASSPHRASE`. Without it CI still migrates live, but only with a warning and no backup.
 
 ### 3.6 Code and local files [AGENT]
 
@@ -284,8 +288,9 @@ npm run live    -w @erp-software/api -- npx prisma migrate status   # "Database 
    ```
 
 3. [HUMAN] Open `https://<staging UI alias>`:
+   - `/` shows the public landing page.
    - Sign in at `/login` with the platform admin email/password → `/admin` opens.
-   - Register a test shop (sign-up), approve it in `/admin`, sign in as its owner, add an item and a customer, open a shift, make a bill, print it.
+   - Register a test shop (sign-up), approve it in `/admin`, sign in as its owner (the app opens at `/dashboard`), add an item and a customer, open a shift, make a bill and press **Complete and print**.
 4. When staging works and the human agrees, ship to production:
 
    ```bash
@@ -325,7 +330,8 @@ When done, report:
 - [ ] New repo URL; `main` and `dev` pushed
 - [ ] Supabase live + staging: migrations applied, platform admin seeded
 - [ ] Vercel: both projects, env vars for Production and Preview
-- [ ] GitHub: `production` and `staging` environments with five secrets each
+- [ ] GitHub: `staging` environment with five secrets, `production` with six (incl. `BACKUP_PASSPHRASE`)
+- [ ] Supabase live on Pro with Point-in-Time Recovery on
 - [ ] `ci.yml` and `CLAUDE.md` updated and committed
 - [ ] Staging: CI green, health + health/db OK, admin login OK, test bill OK
 - [ ] Production: same

@@ -153,7 +153,7 @@ export const HELP: HelpSection[] = [
             type: "list",
             items: [
               "On one line: select the line and press `Shift+F9`, or click **Discount** on the line.",
-              "On the whole bill: press `F9`, or click **Discount** in the totals. It is spread across the lines before GST.",
+              "On the whole bill: press `F9`, or click **Discount on bill** under the totals. It is spread across the lines before GST.",
               "Choose **₹ Amount** or **% Percent**, enter the value and click **Apply**.",
             ],
           },
@@ -278,6 +278,7 @@ export const HELP: HelpSection[] = [
             items: [
               "Click **Close shift** at the top of the POS.",
               "Count what you took in each method and enter it next to **Cash**, **UPI** and **Card**. The expected cash includes the opening cash.",
+              "To count the drawer note by note, click **Count cash by notes** and type how many ₹500, ₹200 … ₹1 you have. The cash total fills in by itself, and the shift report shows the notes.",
               "Add a **Note** if something is off, and click **Close shift**.",
               "Check the difference for each method. Click **View report** to print the shift report.",
             ],
@@ -413,6 +414,165 @@ export const HELP: HelpSection[] = [
     ],
   },
   {
+    id: "offline-sharing",
+    title: "No internet, WhatsApp, UPI and your data",
+    intro:
+      "Keep billing when the internet drops, send bills and reminders on WhatsApp, take UPI by QR, and download your data.",
+    articles: [
+      {
+        id: "offline",
+        title: "Billing when the internet is down",
+        blocks: [
+          {
+            type: "p",
+            text: "If the internet drops while the POS is open, keep billing. Items and customers this computer has already shown are kept on it. When you charge, the bill is saved on this computer and a yellow bar shows **bills saved on this computer**. They are sent by themselves when the internet is back, and get their invoice number then.",
+          },
+          {
+            type: "list",
+            items: [
+              "A customer must have been billed on this computer before; new customers need the internet.",
+              "Print the bill from **Invoices** once it is sent.",
+              "If the server refuses a bill (for example, the shift was closed or a manager must approve), the bar turns red. Press **See bills**, then **Try again** or **Discard**.",
+            ],
+          },
+          {
+            type: "warn",
+            text: "Bills saved offline live only in this browser. Don't clear the browser data or sign out until the bar is gone.",
+          },
+        ],
+      },
+      {
+        id: "whatsapp",
+        title: "Send a bill or a dues reminder on WhatsApp",
+        blocks: [
+          {
+            type: "list",
+            items: [
+              "Open the bill in **Invoices** and press **WhatsApp**, or press **WhatsApp** next to **Reprint** in the POS right after billing.",
+              "On the customer's page, press **Send dues reminder on WhatsApp** to send what they owe.",
+              "WhatsApp opens with the message ready for the customer's number. Check it and press Send.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "upi-qr",
+        title: "Take payment by UPI QR code",
+        blocks: [
+          {
+            type: "p",
+            text: "Enter your **UPI ID** in **Settings → Business profile**. In the POS payment box, choose UPI: a QR code with the amount appears for the customer to scan. Printed bills with a balance due also carry a QR code for that amount.",
+          },
+        ],
+      },
+      {
+        id: "download-data",
+        title: "Download all your data",
+        who: "Shop owner",
+        blocks: [
+          {
+            type: "p",
+            text: "Open **Settings → Download your data**. Download customers, suppliers, items and stock as they are today, and bills, payments and stock movements for a period (up to about a year per file), as **Excel** or **CSV**.",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "warranty",
+    title: "Batteries, serial numbers and warranty",
+    intro:
+      "Record the serial number of each battery sold, check its warranty in seconds, and handle claims and old-battery exchange.",
+    who: "Counter staff, store keepers and managers",
+    articles: [
+      {
+        id: "serial-items",
+        title: "Set up an item with serial numbers and warranty",
+        who: "Whoever edits items",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open **Inventory → Items**, open the battery and press **Edit**.",
+              "In **Serial numbers & warranty**, tick **Track serial numbers** and enter **Warranty (months)**, for example 48.",
+              "To record units already on the shelf, open the item and press **Add** on the **Serial numbers** card. Scan each unit; one serial per line.",
+            ],
+          },
+          {
+            type: "tip",
+            text: "Only items sold in whole units (pieces, sets) can track serial numbers. The warranty is counted from the bill date: 12 months from 16-12-2026 runs till 15-12-2027.",
+          },
+        ],
+      },
+      {
+        id: "sell-serial",
+        title: "Sell a battery with its serial number",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Add the battery to the cart as usual. The line shows **Serial nos. 0/1** in orange.",
+              "Click it, scan or type the serial number printed on the battery and press Enter. With 2 batteries, enter 2 serial numbers.",
+              "Charge as usual. If a serial number is missing, the box opens by itself when you press `F12`.",
+            ],
+          },
+          {
+            type: "p",
+            text: "The bill shows each serial number and the warranty end date. A serial number already sold to someone else is refused.",
+          },
+        ],
+      },
+      {
+        id: "old-battery",
+        title: "Take an old battery in exchange",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              'Once only: add an item such as "Old battery (scrap)" and tick **Scrap item (old part taken back)**. It is hidden from the POS item list.',
+              "At the POS, click **Old part exchange** under the totals, choose the old part, how many, and the value you give for it, then **Add** and **Save**.",
+              "**To collect** shows what the customer still pays. The old battery goes into scrap stock at that value.",
+            ],
+          },
+          {
+            type: "p",
+            text: "GST stays on the full bill: the exchange is shown as a payment, **Old part exchange**. It is not counted as cash at shift close. Cancelling the bill takes the old part back out of stock.",
+          },
+        ],
+      },
+      {
+        id: "warranty-check",
+        title: "Check a warranty and open a claim",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open **Warranty** and scan or type the serial number in **Warranty check**.",
+              "You see the item, customer, bill and whether it is **In warranty**. Press **New warranty claim**.",
+              "Write the **Complaint**. After the warranty has ended you must also say why you are claiming anyway.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "warranty-claim",
+        title: "Settle a warranty claim",
+        who: "Users who can manage warranty",
+        blocks: [
+          {
+            type: "list",
+            items: [
+              "**Sent to supplier**: note which supplier the unit went to.",
+              "**Give replacement**: scan the new unit's serial number. One unit leaves stock and goes to the customer with the old unit's warranty end date.",
+              "**Reject**: give the reason. The unit stays the customer's.",
+              "**Close claim**: once replaced or rejected, close it to finish.",
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
     id: "customers",
     title: "Customers and dues",
     intro: "Every bill has a customer. Set how much each one can owe, and track who owes what.",
@@ -425,7 +585,9 @@ export const HELP: HelpSection[] = [
             type: "list",
             items: [
               "Open **Customers → New customer**. The **Mobile** number is how the POS finds them.",
-              "**Customer type** is Retail, Fleet or Business (B2B). Business customers need a **GSTIN**.",
+              "**Customer type** is Retail, Mechanic / garage, Dealer / retailer, Fleet or Business (B2B). Business customers need a **GSTIN**.",
+              "**Price level** (under **Pricing**): which price they pay. Choosing a type fills in its usual level; you can change it.",
+              "For a mechanic, **Commission on referred bills** is the % they earn on bills of customers they send you.",
               "**Maximum dues allowed**: how much they may owe you at most. Set 0 if they must always pay the full bill.",
               "**Days to clear dues**: bills show as overdue after this many days.",
             ],
@@ -449,6 +611,67 @@ export const HELP: HelpSection[] = [
             ],
           },
           { type: "p", text: "Old dues are not a sale, so they don't count in sales or GST reports." },
+        ],
+      },
+      {
+        id: "customer-prices",
+        title: "Mechanic, dealer and wholesale prices",
+        who: "Owner, Branch manager",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open the item, click **Edit**, and fill in **Customer prices**: **Mechanic price**, **Dealer price** or **Wholesale price**. Leave one blank and that customer pays the sale price.",
+              "Optional: **Add quantity price** for a lower price from a quantity on (for example 10 or more), for every customer.",
+              "On the customer, set the **Price level**.",
+            ],
+          },
+          {
+            type: "p",
+            text: "At the POS the price changes by itself when you pick the customer or change the quantity; the customer's price level shows next to their name. A price with GST above the item's MRP stops the bill while **Never sell above MRP** is on (Settings → Billing).",
+          },
+        ],
+      },
+      {
+        id: "statement",
+        title: "Customer statement",
+        blocks: [
+          {
+            type: "list",
+            items: [
+              "Open the customer: **Statement** lists bills, payments, refunds and credit notes with the balance after each.",
+              "Pick **From** and **To**; earlier entries make up the **Opening balance**.",
+              '**Print / PDF** opens a statement to print or save as PDF (choose "Save as PDF" in the print window); **Excel** and **CSV** download it.',
+            ],
+          },
+        ],
+      },
+      {
+        id: "mechanic-referrals",
+        title: "Mechanic referrals and commission",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Add the mechanic as a customer with type **Mechanic / garage** and their **Commission on referred bills**.",
+              "At the POS, after picking the customer, type the mechanic's name in **Sent by** and press Enter.",
+              "**Reports → Mechanic commission** shows what each mechanic has earned in the period, bill by bill.",
+            ],
+          },
+          {
+            type: "p",
+            text: "Commission is on the bill value before GST, less any returns. The % on the day of the bill is kept, so changing it later doesn't change old bills.",
+          },
+        ],
+      },
+      {
+        id: "vehicle-history",
+        title: "What was fitted to a vehicle before",
+        blocks: [
+          {
+            type: "p",
+            text: "Open **Invoices → Vehicle history** and type the vehicle number, or just its last digits. You see every bill for it in all your branches, with the parts sold. Bills only show here when the **Vehicle no.** was filled in at the POS.",
+          },
         ],
       },
       {
@@ -484,6 +707,9 @@ export const HELP: HelpSection[] = [
               "Enter the **SKU**, **Item name**, unit, brand and category. Type in **Brand** or **Category** to search; if it isn't there, click **Create brand …** (or **Create category …**) to add it on the spot.",
               "Under **Pricing & tax**, pick the **HSN code** (it sets the GST rate) and enter the **Sale price** and **MRP**. Tick **Sale price includes GST** if your price already has tax in it.",
               "Add the **Barcodes** printed on the box, or leave it empty to print labels with the SKU.",
+              "Tick the vehicles it fits under **Fits vehicles**.",
+              "Under **Other part numbers**, click **Add number** for each OEM, other brand's or old number the part is known by. Searching any of them finds the item, with or without dashes and spaces.",
+              "Under **Alternate parts**, search and add parts that can be sold instead (another brand of the same filter, say). The link works both ways.",
               "Click **Save item**.",
             ],
           },
@@ -530,6 +756,27 @@ export const HELP: HelpSection[] = [
         ],
       },
       {
+        id: "stock-count",
+        title: "Count the stock (stock audit)",
+        who: "Owner, branch manager, storekeeper",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open **Inventory → Stock count → Start stock count**.",
+              "Pick a **Category** and/or a **Rack** (R2 counts R2-A, R2-B…), or leave both empty for the whole branch. Tick **Also list items with no stock** to catch parts the system shows as zero.",
+              "Count the shelf. Type the quantity in **Counted** and press Enter to go to the next line, or scan each piece: every scan adds 1. Scanning a part that isn't on the list adds it.",
+              "Use **Not counted** and **Differences** to check your work. Counts are saved as you go, so you can stop and continue later.",
+              "Click **Finish and correct stock**. The differences become one stock adjustment (reason: count correction).",
+            ],
+          },
+          {
+            type: "p",
+            text: "Bills made while you count are kept: only the difference you found is applied. Items you didn't count are left as they are. A large correction waits for a manager's approval, like any adjustment.",
+          },
+        ],
+      },
+      {
         id: "transfer",
         title: "Move stock to another branch",
         blocks: [
@@ -569,6 +816,7 @@ export const HELP: HelpSection[] = [
               "To change the quantity or note, click the row.",
               "Click **Print** or **Download Excel** to send the list to your supplier.",
               "Once ordered, open the row's menu and click **Remove from list**.",
+              "Or click **Create purchase order**, choose the supplier, untick anything you are not buying from them and click **Order**. The ticked items leave the list and a purchase order opens (see **Purchases**).",
             ],
           },
           {
@@ -587,6 +835,172 @@ export const HELP: HelpSection[] = [
               "**Inventory → Labour services**: fixed labour charges you add to bills, with their SAC code and rate before GST.",
               "**Inventory → Categories & brands**: categories, brands, HSN/SAC codes with their GST rate, and vehicle makes and models (used for **Fits vehicles** on items).",
             ],
+          },
+          {
+            type: "steps",
+            items: [
+              "To start your vehicle list quickly, click **Add common Indian vehicles**, tick the kinds you deal in (cars, two-wheelers, commercial…) and click **Add**. Vehicles you already have are skipped.",
+              "To bring your own list, click **Import CSV** and choose a file with the columns **Make, Model** and, if you have them, **Variant, Type, Fuel, Year from, Year to**.",
+              "Open a make and edit a model to add its variant, fuel and the years it was made.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "find-parts",
+        title: "Find the right part at the counter",
+        who: "Counter staff",
+        blocks: [
+          {
+            type: "list",
+            items: [
+              "Type a name, SKU or **any part number** (OEM, another brand's or the old number) in the search box. Dashes and spaces don't matter.",
+              "Press `Alt+V` to pick the customer's vehicle (make, then model): only parts marked as fitting it are shown. `Alt+B` picks a brand. **Clear filters** shows everything again.",
+              "Each tile shows the shelf/bin (pin icon) where the part is kept.",
+              "An out-of-stock part that has alternates in stock says **alternates in stock**. Click it to see them and add one to the bill.",
+              "On a saved bill, **Print → Pick list (by shelf/bin)** prints its parts in rack order with a tick box for each.",
+            ],
+          },
+          {
+            type: "tip",
+            text: "Set each item's shelf with **Edit levels** on the item page. The pick list puts parts without a shelf last.",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "purchases",
+    title: "Purchases and suppliers",
+    intro:
+      "Enter supplier bills so stock, cost and what you owe stay right. Pay suppliers, send goods back and order from them.",
+    who: "Owner, managers, storekeepers and accountants",
+    articles: [
+      {
+        id: "add-supplier",
+        title: "Add a supplier",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open **Purchases → Suppliers** and click **New supplier**.",
+              "Enter the name. Type the **GSTIN**: when it is valid, the **State** is filled in for you; a wrong GSTIN shows what is wrong with it.",
+              "Choose **GST registration** (Regular, Composition or Not registered), **Pay bills within** (the days they give you to pay), and the contact details.",
+              "Click **Save supplier**.",
+            ],
+          },
+          {
+            type: "tip",
+            text: "Moving to this app with unpaid supplier bills? Open the supplier and click **Old dues** to enter what you owed them on the start date.",
+          },
+        ],
+      },
+      {
+        id: "purchase-bill",
+        title: "Enter a purchase bill",
+        who: "Managers and storekeepers",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open **Purchases → Purchase bills** and click **New purchase bill**.",
+              "Pick the supplier (`F7`), then type **Their bill no.** and the **Bill date** printed on their bill.",
+              "Search each item (`F3`) or scan its barcode. Enter quantity, rate before GST and discount %. The last rate you paid shows under the item; a rate more than 10% higher is marked.",
+              "Click **Add charge** for freight, packing or other charges on the bill. Their cost is spread over the items.",
+              "Type the printed total in **Total on the supplier's bill**. A difference of up to ₹10 is taken as round-off; more than that, check the lines.",
+              "Press `Ctrl+Enter` (**Post bill and add stock**), or `Ctrl+S` (**Save draft**) to finish it later.",
+            ],
+          },
+          {
+            type: "p",
+            text: "Posting adds the goods to this branch's stock, updates each item's **Average cost** and **Last purchase rate**, and adds the bill to what you owe the supplier. Tax is CGST + SGST when the supplier is in your state, IGST when they are in another state.",
+          },
+          {
+            type: "warn",
+            text: "The same supplier bill number can't be entered twice in one financial year. To fix a posted bill, cancel it (open its menu, **Cancel bill**) and enter it again; a bill with goods already sent back can't be cancelled.",
+          },
+        ],
+      },
+      {
+        id: "pay-supplier",
+        title: "Pay a supplier",
+        who: "Owner, managers and accountants",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open the supplier (or the bill) and click **Pay**.",
+              "Enter **Amount paid**, **Paid by** (Cash, UPI, Bank transfer or Cheque) and the UTR or cheque number.",
+              "The payment clears their oldest bills first. To choose bills yourself, tick **Choose which bills this pays** and enter an amount per bill.",
+              "Anything paid beyond their bills stays as an advance and is used on their next bill.",
+            ],
+          },
+          {
+            type: "p",
+            text: "A payment entered by mistake, or a cheque that bounced, is undone from **Purchases → Payments** with **Reverse**. The bills it paid are due again.",
+          },
+        ],
+      },
+      {
+        id: "return-to-supplier",
+        title: "Send goods back (debit note)",
+        who: "Managers and storekeepers",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Open the purchase bill and click **Return goods**.",
+              "Enter the quantity going back for each item and a reason, then click **Save return**.",
+            ],
+          },
+          {
+            type: "p",
+            text: "A debit note (DN number) is saved, the goods leave stock, and the amount with its GST comes off what you owe on that bill. If the bill was already paid, the amount stays with the supplier as an advance. All returns are listed under **Purchases → Returns**.",
+          },
+        ],
+      },
+      {
+        id: "purchase-orders",
+        title: "Purchase orders",
+        who: "Managers and storekeepers",
+        blocks: [
+          {
+            type: "steps",
+            items: [
+              "Create an order from **Inventory → Order list** (**Create purchase order**) or with **Purchases → Orders → New purchase order**.",
+              "Open the order and click **Print** or **Excel** to send it to the supplier, then **Mark as sent**.",
+              "When goods arrive, click **Receive goods**. A purchase bill opens with the pending quantities; change them to what actually came and post it.",
+              "Part of an order can come now and the rest later: the order shows **Partly received** until everything is in. Click **Close** to stop waiting for the rest.",
+            ],
+          },
+        ],
+      },
+      {
+        id: "supplier-ledger",
+        title: "Supplier ledger and what you owe",
+        blocks: [
+          {
+            type: "p",
+            text: "Open a supplier to see their ledger: old dues, bills, returns and payments with a running balance. Choose dates and branch, then **Print**, **Excel** or **CSV** to send it to them.",
+          },
+          {
+            type: "p",
+            text: "**Reports → Supplier dues** shows what you owe every supplier, split by how late it is.",
+          },
+        ],
+      },
+      {
+        id: "cost",
+        title: "Cost and profit",
+        who: 'Roles with "See cost, average cost and profit"',
+        blocks: [
+          {
+            type: "p",
+            text: "Each item keeps an **Average cost**, worked out from the purchase bills you post (freight included; GST left out when you can claim it). Sales, stock value and the **Sales profit** report use it. Before an item's first purchase bill, the **Purchase price** typed on the item is used.",
+          },
+          {
+            type: "p",
+            text: "Counter staff don't see cost, margin or profit anywhere. The owner can give or take away this permission under **Settings → Roles**.",
           },
         ],
       },
@@ -611,10 +1025,21 @@ export const HELP: HelpSection[] = [
               ["Shift report", "Each shift's sales, expected and counted cash, and the difference"],
               ["Receivables ageing", "What each customer owes today, by how late it is"],
               ["GSTR-1", "B2B, B2C, credit notes and HSN summary for filing"],
-              ["GSTR-3B summary", "Tax on sales after credit notes"],
+              [
+                "GSTR-3B summary",
+                "Tax on sales after credit notes, GST you can claim on purchases (ITC) and the net tax to pay",
+              ],
               ["HSN / SAC summary", "Quantity, value and tax per HSN/SAC code"],
               ["Stock valuation", "Stock value at purchase and sale price, and days since last sale"],
               ["Stock movement", "Opening, in, out and closing stock per item"],
+              ["Sales profit", "Sales, cost and profit by bill, item, category or day (needs cost permission)"],
+              ["Purchase register", "Supplier bills by bill, supplier, item or day"],
+              ["Supplier dues", "What you owe each supplier today, by how late it is"],
+              ["Input tax credit (ITC)", "GST on purchases you can claim, by rate, less returns"],
+              [
+                "Dead stock",
+                "Parts on the shelf with no sale for 90 days, 180 days or a year, and the money stuck in them (needs cost permission)",
+              ],
             ],
           },
         ],
@@ -645,6 +1070,38 @@ export const HELP: HelpSection[] = [
               "Create the ledgers it lists in Tally first.",
               "Click **Download XML**, then in Tally go to **Gateway → Import → Vouchers**.",
             ],
+          },
+        ],
+      },
+      {
+        id: "e-invoice",
+        title: "E-invoice and e-way bill",
+        who: "Owner or manager",
+        blocks: [
+          {
+            type: "p",
+            text: "Shops whose yearly turnover makes e-invoicing compulsory must get an IRN (with a QR code) for every bill to a customer with a GSTIN. A GST provider must be connected for this; ask your software support.",
+          },
+          {
+            type: "steps",
+            items: [
+              "Turn on **E-invoicing (IRN)** once in **Settings → Billing & tax**.",
+              "Bill the customer as usual. At the POS, a customer's GSTIN is checked: a wrong GSTIN, or one that is not active on the GST portal, shows in red.",
+              "Open the bill. In the **E-invoice & e-way bill** box, click **Generate e-invoice**. The IRN, Ack no. and QR code then print on the bill.",
+              "If something is missing (for example the customer's PIN code or an item's HSN code), the box lists it. Fix it and click **Generate e-invoice** again.",
+            ],
+          },
+          {
+            type: "p",
+            text: "**E-way bill**: needed when goods worth more than ₹50,000 travel by vehicle. Click **Add e-way bill**, fill in the transport details, then **Generate e-way bill** (after the e-invoice), or make it on the e-way bill portal and type its 12-digit number and click **Save**. It prints on the bill.",
+          },
+          {
+            type: "warn",
+            text: "**Cancel e-invoice** works only within 24 hours, and a new e-invoice can't be made for the same bill number. A bill with an e-invoice can't be cancelled until its e-invoice is cancelled; after 24 hours, issue a credit note instead.",
+          },
+          {
+            type: "tip",
+            text: "A **Test only** label means the test provider made it: it is not registered on the GST portal and is not valid for filing.",
           },
         ],
       },
@@ -710,6 +1167,7 @@ export const HELP: HelpSection[] = [
               "**Max discount without approval** (default 5%) and the **Default payment mode** at the POS.",
               "**Allow negative stock**.",
               "**Adjustment approval limit** for stock corrections.",
+              "**E-invoicing (IRN)**: shows **Generate e-invoice** on bills to customers with a GSTIN.",
             ],
           },
         ],

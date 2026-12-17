@@ -1,0 +1,11 @@
+{
+  "name": "ERP Software",
+  "short_name": "ERP POS",
+  "description": "Billing, stock and GST for auto parts shops",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0b1f3a",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

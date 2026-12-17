@@ -9,7 +9,12 @@ export interface IShiftRepository {
   // OPEN → CLOSED; false when it was already closed.
   close(
     id: string,
-    data: { counted: Record<string, string>; expected: Record<string, string>; note: string | null },
+    data: {
+      counted: Record<string, string>;
+      expected: Record<string, string>;
+      cashNotes: Record<string, number> | null;
+      note: string | null;
+    },
     db?: Db,
   ): Promise<boolean>;
   // Locks the shift row for the caller's transaction; true while it is OPEN. `share` (charges) lets

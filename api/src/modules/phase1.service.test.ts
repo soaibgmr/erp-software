@@ -218,6 +218,8 @@ describe("CustomerService", () => {
     gstin: null,
     creditLimit: "0.00",
     creditDays: 0,
+    priceLevel: "RETAIL",
+    commissionPercent: "0.00",
     notes: null,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -231,12 +233,21 @@ describe("CustomerService", () => {
       ...existing,
       ...data,
       creditLimit: data.creditLimit?.toFixed(2) ?? existing.creditLimit,
+      commissionPercent: data.commissionPercent?.toFixed(2) ?? existing.commissionPercent,
     }),
   });
   const svc = new CustomerService(repo, audit);
 
   it("rejects a mobile that belongs to another customer", async () => {
-    const input = { type: "RETAIL" as const, name: "X", mobile: "9847012345", creditLimit: 0, creditDays: 0 };
+    const input = {
+      type: "RETAIL" as const,
+      name: "X",
+      mobile: "9847012345",
+      creditLimit: 0,
+      creditDays: 0,
+      priceLevel: "RETAIL" as const,
+      commissionPercent: 0,
+    };
     await expectHttp(svc.create(authFor("counter"), input), 409);
   });
 

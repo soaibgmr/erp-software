@@ -1,5 +1,5 @@
 import { inject, injectable } from "inversify";
-import { itemRuleIssues } from "@erp-software/shared";
+import { itemRuleIssues, partNumberKey } from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
 import type { AuthContext } from "../../common/auth-context";
 import { conflict, fieldErrors, notFound } from "../../common/http-error";
@@ -21,6 +21,9 @@ import type {
 } from "./item.types";
 
 type Issue = { path: string; message: string };
+
+const numbersOf = (prices: ItemResponseDto["levelPrices"]) =>
+  Object.fromEntries(Object.entries(prices).map(([k, v]) => [k, v == null ? null : Number(v)]));
 
 @injectable()
 export class ItemService implements IItemService {
@@ -77,7 +80,16 @@ export class ItemService implements IItemService {
       gstRate: input.gstRate ?? before.gstRate,
       taxInclusive: input.taxInclusive ?? before.taxInclusive,
     };
-    const issues = itemRuleIssues({ ...merged, barcodes: input.barcodes });
+    const issues = itemRuleIssues({
+      ...merged,
+      barcodes: input.barcodes,
+      unit: input.unit ?? before.unit,
+      trackSerials: input.trackSerials ?? before.trackSerials,
+      isScrap: input.isScrap ?? before.isScrap,
+      levelPrices: input.levelPrices ?? numbersOf(before.levelPrices),
+      qtyBreaks:
+        input.qtyBreaks ?? before.qtyBreaks.map((b) => ({ minQty: Number(b.minQty), price: Number(b.price) })),
+    });
     if (issues.length) throw fieldErrors(issues);
     await this.assertReferences(auth, input, id);
 
@@ -87,8 +99,13 @@ export class ItemService implements IItemService {
 
     // Price and tax changes are audited (PRD M12.1).
     const priceFields = ["mrp", "salePrice", "purchasePrice", "gstRate", "taxInclusive"] as const;
-    if (priceFields.some((f) => before[f] !== after[f])) {
-      const pick = (i: ItemResponseDto) => Object.fromEntries(priceFields.map((f) => [f, i[f]]));
+    const pricesOf = (i: ItemResponseDto) => JSON.stringify([i.levelPrices, i.qtyBreaks]);
+    if (priceFields.some((f) => before[f] !== after[f]) || pricesOf(before) !== pricesOf(after)) {
+      const pick = (i: ItemResponseDto) => ({
+        ...Object.fromEntries(priceFields.map((f) => [f, i[f]])),
+        levelPrices: i.levelPrices,
+        qtyBreaks: i.qtyBreaks,
+      });
       await this.audit.record(auth, {
         action: "item.price.update",
         entity: "Item",
@@ -134,6 +151,18 @@ export class ItemService implements IItemService {
     const models = [...new Set(input.compatibleModelIds ?? [])];
     if (models.length && (await this.items.countActiveModels(businessId, models)) !== models.length) {
       issues.push({ path: "compatibleModelIds", message: "One of the vehicle models no longer exists" });
+    }
+    const alternates = [...new Set(input.alternateIds ?? [])];
+    if (excludeId && alternates.includes(excludeId)) {
+      issues.push({ path: "alternateIds", message: "An item can't be its own alternate" });
+    } else if (alternates.length && (await this.items.countActiveItems(businessId, alternates)) !== alternates.length) {
+      issues.push({ path: "alternateIds", message: "One of the alternate parts no longer exists" });
+    }
+    // The same number may sit on several items (an OEM number cross-referenced by two brands), not twice on one.
+    const numbers = input.partNumbers ?? [];
+    const keys = numbers.map((n) => partNumberKey(n.number));
+    if (new Set(keys).size !== keys.length) {
+      issues.push({ path: "partNumbers", message: "The same part number is listed twice" });
     }
     if (issues.length) throw fieldErrors(issues);
   }

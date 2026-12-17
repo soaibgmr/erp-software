@@ -50,11 +50,38 @@ export class DashboardRepository implements IDashboardRepository {
     return row ?? ZERO_GST;
   }
 
+  async cashInHand(branchIds: string[]) {
+    const [row] = await this.prisma.$queryRaw<{ amount: string; shifts: bigint }[]>`
+      SELECT (COALESCE(SUM(s.opening_cash), 0) + COALESCE(SUM(c.cash), 0))::text AS amount, COUNT(*) AS shifts
+        FROM shifts s
+        LEFT JOIN (SELECT shift_id, SUM(amount) AS cash FROM payments WHERE mode = 'CASH' AND shift_id IS NOT NULL GROUP BY shift_id) c
+          ON c.shift_id = s.id
+       WHERE s.branch_id = ANY(${branchIds}::uuid[]) AND s.closed_at IS NULL`;
+    return { amount: row?.amount ?? "0", shifts: Number(row?.shifts ?? 0) };
+  }
+
+  topSellers(branchIds: string[], start: Date, end: Date, limit: number) {
+    return this.prisma.$queryRaw<
+      { itemId: string; sku: string | null; name: string; unit: string; quantity: string; amount: string }[]
+    >`
+      SELECT l.item_id AS "itemId", MAX(l.sku) AS sku, MAX(l.description) AS name, MAX(COALESCE(l.stock_unit, l.unit)) AS unit,
+             SUM(l.quantity - l.returned_qty)::text AS quantity,
+             SUM(CASE WHEN l.quantity = 0 THEN 0 ELSE l.total * (l.quantity - l.returned_qty) / l.quantity END)::numeric(14, 2)::text AS amount
+        FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+       WHERE i.branch_id = ANY(${branchIds}::uuid[]) AND i.invoice_date >= ${start} AND i.invoice_date < ${end}
+         AND i.status <> 'CANCELLED' AND i.kind = 'SALE' AND l.item_id IS NOT NULL
+       GROUP BY l.item_id
+      HAVING SUM(l.quantity - l.returned_qty) > 0
+       ORDER BY 6 DESC
+       LIMIT ${limit}`;
+  }
+
   collections(branchIds: string[], start: Date, end: Date) {
     return this.prisma.$queryRaw<{ mode: string; amount: string }[]>`
       SELECT mode, SUM(amount)::text AS amount
         FROM payments
        WHERE branch_id = ANY(${branchIds}::uuid[]) AND received_at >= ${start} AND received_at < ${end}
+         AND mode <> 'EXCHANGE'
        GROUP BY mode
        ORDER BY SUM(amount) DESC`;
   }

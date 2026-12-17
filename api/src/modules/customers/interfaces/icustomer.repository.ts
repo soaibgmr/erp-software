@@ -1,5 +1,11 @@
 import type { Paginated } from "../../../common/pagination";
-import type { CreateCustomerData, CustomerResponseDto, ListCustomersQuery, UpdateCustomerDto } from "../customer.types";
+import type {
+  CreateCustomerData,
+  CustomerLedgerMovement,
+  CustomerResponseDto,
+  ListCustomersQuery,
+  UpdateCustomerDto,
+} from "../customer.types";
 
 // Customers belong to one business and are shared by its branches.
 export interface ICustomerRepository {
@@ -12,4 +18,5 @@ export interface ICustomerRepository {
   create(businessId: string, data: CreateCustomerData): Promise<CustomerResponseDto>;
   update(businessId: string, id: string, data: UpdateCustomerDto): Promise<CustomerResponseDto | null>;
   softDelete(businessId: string, id: string): Promise<boolean>;
+  ledger(branchIds: string[], customerId: string, to: string, timeZone: string): Promise<CustomerLedgerMovement[]>;
 }

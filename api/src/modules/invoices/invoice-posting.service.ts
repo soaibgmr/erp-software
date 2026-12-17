@@ -6,6 +6,7 @@ import {
   milliToDecimal,
   paymentSummary,
   toMilli,
+  type ExchangeInput,
   type ManagerOverride,
   type Permission,
 } from "@erp-software/shared";
@@ -24,6 +25,8 @@ import type { ISettingsService } from "../settings/interfaces/isettings.service"
 import type { IShiftService } from "../shifts/interfaces/ishift.service";
 import type { IStockService } from "../stock/interfaces/istock.service";
 import type { IUserRepository } from "../users/interfaces/iuser.repository";
+import type { IWarrantyService } from "../warranty/interfaces/iwarranty.service";
+import { todayIn } from "../../common/date-only";
 import type { IInvoiceRepository } from "./interfaces/iinvoice.repository";
 import type {
   ICartPricer,
@@ -58,6 +61,7 @@ export class InvoicePostingService implements IInvoicePostingService {
     @inject(TYPES.AuditService) private readonly audit: IAuditService,
     @inject(TYPES.InvoiceMailer) private readonly mailer: IInvoiceMailer,
     @inject(TYPES.AttemptLimiter) private readonly limiter: IAttemptLimiter,
+    @inject(TYPES.WarrantyService) private readonly warranty: IWarrantyService,
   ) {}
 
   async charge(auth: AuthContext, branchId: string, input: CreateInvoiceDto, idempotencyKey?: string) {
@@ -99,9 +103,26 @@ export class InvoicePostingService implements IInvoicePostingService {
       );
     }
 
+    // Items that track serials need one serial per unit sold.
+    const missingSerials = priced.lines.flatMap((l, i) =>
+      l.trackSerials && l.serials.length !== l.quantity
+        ? [{ path: `lines.${i}.serials`, message: `Enter the serial number of each ${l.description}` }]
+        : [],
+    );
+    if (missingSerials.length) throw fieldErrors(missingSerials);
+
+    // Old parts taken back: scrap items of this shop; their value counts as paid.
+    const exchanges = await this.resolveExchanges(auth.businessId, branchId, input.exchanges ?? []);
+    const exchangePaise = exchanges.reduce((s, e) => s + e.valuePaise, 0);
+
     // Money in: payments may not exceed the total; anything unpaid is a credit sale.
-    const { paidPaise } = paymentSummary(totalPaise, input.payments);
-    if (paidPaise > totalPaise) throw fieldErrors([{ path: "payments", message: "Payments are more than the total" }]);
+    const { paidPaise: moneyPaise } = paymentSummary(totalPaise, input.payments);
+    const paidPaise = moneyPaise + exchangePaise;
+    if (paidPaise > totalPaise) {
+      throw fieldErrors([
+        { path: exchangePaise ? "exchanges" : "payments", message: "Payments and exchange are more than the total" },
+      ]);
+    }
     const unpaidPaise = totalPaise - paidPaise;
     // Every bill belongs to a customer (found by mobile or email at the counter): no walk-in bills.
     const customer = priced.customer;
@@ -109,6 +130,19 @@ export class InvoicePostingService implements IInvoicePostingService {
       throw fieldErrors([
         { path: "customerId", message: "Enter the customer's mobile number or email before billing" },
       ]);
+    }
+
+    // The mechanic who sent the customer: a MECHANIC customer of this business, not the buyer.
+    let referral: { id: string; commissionPercent: string } | null = null;
+    if (input.referredById) {
+      const mechanic = await this.pricer.customerCredit(auth, input.referredById).catch(() => null);
+      if (!mechanic || mechanic.type !== "MECHANIC") {
+        throw fieldErrors([{ path: "referredById", message: "Pick a mechanic / garage customer" }]);
+      }
+      if (mechanic.id === customer.id) {
+        throw fieldErrors([{ path: "referredById", message: "The customer can't refer their own bill" }]);
+      }
+      referral = { id: mechanic.id, commissionPercent: mechanic.commissionPercent };
     }
 
     // Approvals: discount above the role limit, credit above the customer's limit.
@@ -179,6 +213,8 @@ export class InvoicePostingService implements IInvoicePostingService {
           paidTotal: rupees(paidPaise),
           notes: input.notes ?? null,
           vehicleNumber: input.vehicleNumber ?? null,
+          referredById: referral?.id ?? null,
+          referralCommissionPercent: referral?.commissionPercent ?? null,
           discountApprovedById: approvals.includes("discount") ? approverId : null,
           creditApprovedById: approvals.includes("credit") ? approverId : null,
           createdById: auth.userId,
@@ -210,20 +246,74 @@ export class InvoicePostingService implements IInvoicePostingService {
         await this.stock.post(
           tx,
           auth,
-          priced.lines
-            .filter((l) => l.kind === "ITEM")
-            .map((l) => ({
+          [
+            ...priced.lines
+              .filter((l) => l.kind === "ITEM")
+              .map((l) => ({
+                branchId,
+                itemId: l.itemId!,
+                type: "SALE" as const,
+                quantity: -l.stockQuantity,
+                unitCost: l.stockUnitCost,
+                refType: "Invoice",
+                refId: id,
+                refNo: number,
+              })),
+            // The old parts come into scrap stock at the value given for them.
+            ...exchanges.map((e) => ({
               branchId,
-              itemId: l.itemId!,
-              type: "SALE" as const,
-              quantity: -l.stockQuantity,
-              unitCost: l.stockUnitCost,
+              itemId: e.itemId,
+              type: "EXCHANGE_IN" as const,
+              quantity: e.quantity,
+              unitCost: Math.round(e.valuePaise / e.quantity) / 100,
               refType: "Invoice",
               refId: id,
               refNo: number,
             })),
+          ],
           { allowNegative: allowNegativeStock },
         );
+
+        const sold = priced.lines.flatMap((l, i) => (l.trackSerials ? l.serials.map((serial) => ({ i, l, serial })) : []));
+        if (sold.length) {
+          const lineIds = await this.invoices.lineIds(tx, id);
+          await this.warranty.recordSale(tx, auth, {
+            invoiceId: id,
+            branchId,
+            customerId: customer.id,
+            soldOn: todayIn(env.APP_TIMEZONE),
+            serials: sold.map(({ i, l, serial }) => ({
+              itemId: l.itemId!,
+              serial,
+              invoiceLineId: lineIds[i]!.id,
+              warrantyMonths: l.warrantyMonths,
+            })),
+          });
+        }
+
+        if (exchanges.length) {
+          await this.invoices.createExchanges(
+            tx,
+            exchanges.map((e) => ({
+              invoiceId: id,
+              itemId: e.itemId,
+              description: e.name,
+              quantity: milliToDecimal(toMilli(e.quantity)),
+              value: rupees(e.valuePaise),
+            })),
+          );
+          await this.invoices.createPayment(tx, {
+            invoiceId: id,
+            branchId,
+            shiftId,
+            mode: "EXCHANGE",
+            amount: rupees(exchangePaise),
+            tendered: null,
+            reference: null,
+            note: exchanges.map((e) => `${e.name} × ${e.quantity}`).join(", ").slice(0, 200),
+            createdById: auth.userId,
+          });
+        }
 
         for (const p of input.payments) {
           await this.invoices.createPayment(tx, {
@@ -277,6 +367,23 @@ export class InvoicePostingService implements IInvoicePostingService {
     if (customer?.email) this.mailer.emailInBackground(auth, invoiceId, customer.email);
 
     return { invoice: await this.invoiceService.getById(auth, invoiceId), replayed: false };
+  }
+
+  private async resolveExchanges(businessId: string, branchId: string, input: ExchangeInput[]) {
+    if (!input.length) return [];
+    const items = new Map(
+      (await this.invoices.findSaleItems(businessId, [...new Set(input.map((e) => e.itemId))], branchId)).map((i) => [i.id, i]),
+    );
+    const issues: { path: string; message: string }[] = [];
+    const out = input.map((e, i) => {
+      const item = items.get(e.itemId);
+      if (!item || !item.isActive) issues.push({ path: `exchanges.${i}.itemId`, message: "Item not found" });
+      else if (!item.isScrap)
+        issues.push({ path: `exchanges.${i}.itemId`, message: `${item.name} is not a scrap item (old part)` });
+      return { itemId: e.itemId, name: item?.name ?? "", quantity: e.quantity, valuePaise: Math.round(e.value * 100) };
+    });
+    if (issues.length) throw fieldErrors(issues);
+    return out;
   }
 
   private async replay(

@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { DashboardRange, PaymentMethod, ReportResult, SalesGroupBy } from "@erp-software/shared";
+import type { DashboardRange, PaymentMethod, ReportResult, ReportGroupBy } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { api } from "@/lib/api-client";
 import type { InvoiceSummary } from "@/lib/types";
@@ -22,6 +22,10 @@ export interface DashboardSummary {
   // GST on sales in the period, net of credit notes raised in it.
   gst: { taxable: string; cgst: string; sgst: string; igst: string; total: string };
   receivables: { total: string; customers: number; overdue30: string; overdueCustomers: number };
+  // What the shop owes suppliers; null without supplier.view.
+  payables: { total: string; suppliers: number; overdue: string } | null;
+  cashInHand: { amount: string; openShifts: number };
+  topSellers: { itemId: string; sku: string | null; name: string; unit: string; quantity: string; amount: string }[];
 }
 
 export interface SalesTrend {
@@ -104,7 +108,7 @@ export interface ReportParams {
   from?: string;
   to?: string;
   scope: BranchScopeOption;
-  groupBy?: SalesGroupBy;
+  groupBy?: ReportGroupBy;
 }
 
 const reportQuery = (p: ReportParams) => ({

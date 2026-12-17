@@ -1,5 +1,10 @@
 import { inject, injectable } from "inversify";
-import { PAYMENT_METHODS, toPaise, type PaymentMethod } from "@erp-software/shared";
+import {
+  MONEY_PAYMENT_METHODS as PAYMENT_METHODS,
+  cashNotesTotalPaise,
+  toPaise,
+  type PaymentMethod,
+} from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
 import { canAccessBranch, hasPermission, type AuthContext } from "../../common/auth-context";
 import { conflict, forbidden, notFound } from "../../common/http-error";
@@ -21,7 +26,7 @@ import type {
 
 const rupees = (paise: number) => (paise / 100).toFixed(2);
 
-const toDto = ({ userId: _userId, counted: _counted, ...r }: ShiftRow): ShiftDto => r;
+const toDto = ({ userId: _userId, counted: _counted, cashNotes: _cashNotes, ...r }: ShiftRow): ShiftDto => r;
 
 @injectable()
 export class ShiftService implements IShiftService {
@@ -79,13 +84,18 @@ export class ShiftService implements IShiftService {
     if (shift.status !== "OPEN") throw conflict("This shift is already closed");
 
     const counted = Object.fromEntries(PAYMENT_METHODS.map((m) => [m, (input.counted[m] ?? 0).toFixed(2)]));
+    // Counted by notes and coins: the cash counted is their total.
+    const cashNotes = input.cashNotes
+      ? (Object.fromEntries(Object.entries(input.cashNotes).filter(([, n]) => n)) as Record<string, number>)
+      : null;
+    if (cashNotes) counted.CASH = rupees(cashNotesTotalPaise(cashNotes));
     // Counted under a lock: bills being charged on this shift finish first, and none can be added
     // after the expected cash is worked out.
     const expected = await this.uow.run(async (tx) => {
       if (!(await this.shifts.lock(tx, id, "update"))) throw conflict("This shift is already closed");
       const report = await this.buildReport(shift, tx);
       const exp = Object.fromEntries(report.methods.map((m) => [m.mode, m.expected]));
-      if (!(await this.shifts.close(id, { counted, expected: exp, note: input.note ?? null }, tx)))
+      if (!(await this.shifts.close(id, { counted, expected: exp, cashNotes, note: input.note ?? null }, tx)))
         throw conflict("This shift is already closed");
       return exp;
     });
@@ -98,7 +108,7 @@ export class ShiftService implements IShiftService {
       entity: "Shift",
       entityId: id,
       branchId,
-      after: { expected, counted, variance, note: input.note ?? null },
+      after: { expected, counted, variance, cashNotes, note: input.note ?? null },
     });
     return this.report(auth, id);
   }
@@ -140,6 +150,7 @@ export class ShiftService implements IShiftService {
       salesTotal: rupees(stats.totalPaise),
       cancelledCount: stats.cancelledCount,
       creditTotal: rupees(stats.creditPaise),
+      cashNotes: shift.cashNotes,
     };
   }
 }

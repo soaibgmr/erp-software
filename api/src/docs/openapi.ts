@@ -11,11 +11,18 @@ import { posScannerPaths, posScannerSchemas } from "../modules/pos-scanner/pos-s
 import { itemPaths, itemSchemas } from "../modules/items/item.docs";
 import { labourServicePaths, labourServiceSchemas } from "../modules/labour-services/labour-service.docs";
 import { orderListPaths, orderListSchemas } from "../modules/order-list/order-list.docs";
+import { stockCountPaths, stockCountSchemas } from "../modules/stock-counts/stock-count.docs";
+import { edocPaths, edocSchemas } from "../modules/e-invoice/edoc.docs";
+import { warrantyPaths, warrantySchemas } from "../modules/warranty/warranty.docs";
+import { dataExportPaths } from "../modules/data-export/data-export.docs";
 import { rolePaths, roleSchemas } from "../modules/roles/role.docs";
 import { settingsPaths, settingsSchemas } from "../modules/settings/settings.docs";
 import { stockPaths, stockSchemas } from "../modules/stock/stock.docs";
 import { dashboardPaths, dashboardSchemas } from "../modules/dashboard/dashboard.docs";
 import { reportPaths, reportSchemas } from "../modules/reports/report.docs";
+import { supplierPaths, supplierSchemas } from "../modules/suppliers/supplier.docs";
+import { purchasePaths, purchaseSchemas } from "../modules/purchases/purchase.docs";
+import { purchaseOrderPaths, purchaseOrderSchemas } from "../modules/purchase-orders/purchase-order.docs";
 import { userPaths, userSchemas } from "../modules/users/user.docs";
 import { platformPaths, platformSchemas } from "../modules/platform/platform.docs";
 import { ref } from "./openapi.helpers";
@@ -61,10 +68,17 @@ export const openApiDocument = {
     { name: "Items", description: "Part master and the POS part search." },
     { name: "Labour services" },
     { name: "Order list", description: "Items a branch needs to order: added when they run out, or by hand." },
+    { name: "Warranty", description: "Serial numbers, warranty check and warranty claims." },
+    { name: "E-invoice", description: "GST e-invoice (IRN), e-way bill and GSTIN check." },
+    { name: "Stock counts", description: "Stock audit: count the shelf by rack or category and correct the stock." },
+    { name: "Data export", description: "The owner downloads the shop's data as Excel or CSV." },
     { name: "Shifts", description: "Counter sessions: opening cash, counted vs expected at close." },
     { name: "POS", description: "Cart pricing and held carts." },
     { name: "Phone scanner", description: "Pair a phone as a camera barcode scanner for the POS. The PC polls the scans." },
     { name: "Invoices", description: "Charge, payments, cancellation and credit notes." },
+    { name: "Suppliers", description: "Supplier master, ledger, open bills and old dues." },
+    { name: "Purchases", description: "Supplier bills (stock in, average cost), debit notes and supplier payments." },
+    { name: "Purchase orders", description: "Orders to suppliers, created by hand or from the order list; filled by purchase bills." },
     { name: "Dashboard", description: "KPI cards, sales trend and low stock for a branch or all branches." },
     { name: "Reports", description: "Sales, GST and stock reports as JSON, CSV or Excel; GSTR-1 portal JSON; Tally XML." },
     { name: "Stock", description: "Levels, ledger, adjustments, transfers and import. All stock changes go through the append-only ledger." },
@@ -85,8 +99,15 @@ export const openApiDocument = {
     ...labourServicePaths,
     ...stockPaths,
     ...orderListPaths,
+    ...stockCountPaths,
+    ...edocPaths,
+    ...warrantyPaths,
+    ...dataExportPaths,
     ...salesPaths,
     ...posScannerPaths,
+    ...supplierPaths,
+    ...purchasePaths,
+    ...purchaseOrderPaths,
     ...dashboardPaths,
     ...reportPaths,
   },
@@ -136,10 +157,16 @@ export const openApiDocument = {
       ...labourServiceSchemas,
       ...stockSchemas,
       ...orderListSchemas,
+      ...stockCountSchemas,
+      ...edocSchemas,
+      ...warrantySchemas,
       ...salesSchemas,
       ...posScannerSchemas,
       ...dashboardSchemas,
       ...reportSchemas,
+      ...supplierSchemas,
+      ...purchaseSchemas,
+      ...purchaseOrderSchemas,
     },
     responses: {
       ServiceUnavailable: errorResponse("Database is down", "DB_UNAVAILABLE"),

@@ -1,4 +1,4 @@
-import type { ItemCreate, ItemUnit, ItemUpdate, StockStatus } from "@erp-software/shared";
+import type { ItemCreate, ItemUnit, ItemUpdate, PartNumberKind, StockStatus } from "@erp-software/shared";
 
 export type CreateItemDto = ItemCreate;
 export type UpdateItemDto = ItemUpdate;
@@ -30,11 +30,42 @@ export interface ItemResponseDto {
   // Money as Decimal strings with 2 places.
   mrp: string | null;
   salePrice: string;
+  // Cost fields are left out for users without cost.view.
   purchasePrice: string;
+  // Moving average purchase cost from posted supplier bills (null until the first bill).
+  avgCost: string | null;
+  lastPurchaseRate: string | null;
+  lastPurchasedAt: Date | null;
+  // Profit on the sale price before GST, as a percentage of it.
+  marginPercent: string | null;
   taxInclusive: boolean;
   isActive: boolean;
+  trackSerials: boolean;
+  warrantyMonths: number;
+  isScrap: boolean;
   barcodes: string[];
-  compatibleModels: { id: string; name: string; makeName: string }[];
+  compatibleModels: {
+    id: string;
+    name: string;
+    makeName: string;
+    variant?: string | null;
+    yearFrom?: number | null;
+    yearTo?: number | null;
+  }[];
+  partNumbers: { kind: PartNumberKind; number: string; brandName: string | null }[];
+  // Prices for price levels (only the levels that have one) and quantity prices, in the item's unit.
+  levelPrices: ItemLevelPrices;
+  qtyBreaks: ItemQtyBreakDto[];
+  // Parts that can be sold instead; available = stock in the header branch (null without one).
+  alternates: {
+    id: string;
+    sku: string;
+    name: string;
+    brandName: string | null;
+    salePrice: string;
+    isActive: boolean;
+    available: string | null;
+  }[];
   // Stock in the branch from the x-branch-id header (null when no branch was sent).
   stock: ItemStockDto | null;
   createdAt: Date;
@@ -59,6 +90,10 @@ export interface ItemSearchResultDto {
   mrp: string | null;
   salePrice: string;
   taxInclusive: boolean;
+  trackSerials: boolean;
+  isScrap: boolean;
+  levelPrices: ItemLevelPrices;
+  qtyBreaks: ItemQtyBreakDto[];
   // Why it matched: an exact barcode/SKU hit sorts first.
   exact: boolean;
   stock: Pick<ItemStockDto, "onHand" | "reserved" | "available" | "status"> | null;
@@ -71,6 +106,10 @@ export interface ListItemsQuery {
   categoryId?: string;
   brandId?: string;
   isActive?: boolean;
+  vehicleModelId?: string;
+  makeId?: string;
+  inStock?: boolean;
+  isScrap?: boolean;
   sort: "name" | "sku" | "recent";
 }
 
@@ -89,8 +128,21 @@ export interface ItemWriteData {
   purchasePrice?: number;
   taxInclusive?: boolean;
   isActive?: boolean;
+  trackSerials?: boolean;
+  warrantyMonths?: number;
+  isScrap?: boolean;
   createdById?: string;
   // Replace the whole set when given.
   barcodes?: string[];
   compatibleModelIds?: string[];
+  partNumbers?: { kind: PartNumberKind; number: string; brandName?: string | null }[];
+  alternateIds?: string[];
+  levelPrices?: Partial<Record<"MECHANIC" | "DEALER" | "WHOLESALE", number | null | undefined>>;
+  qtyBreaks?: { minQty: number; price: number }[];
+}
+
+export type ItemLevelPrices = Partial<Record<"MECHANIC" | "DEALER" | "WHOLESALE", string>>;
+export interface ItemQtyBreakDto {
+  minQty: string;
+  price: string;
 }

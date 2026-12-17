@@ -80,6 +80,12 @@ export const optionalGstinSchema = z
 
 export const uuidSchema = z.uuid();
 
+// A calendar day without time, "YYYY-MM-DD".
+export const dateOnlySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+  .refine((d) => !Number.isNaN(Date.parse(d)), "Not a valid date");
+
 type PatchShape<S extends z.core.$ZodShape> = { [K in keyof S]: z.ZodOptional<S[K]> };
 
 // Update (PATCH) schema from a create schema. zod 4's .partial() still applies .default() values,

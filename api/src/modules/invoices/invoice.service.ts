@@ -15,7 +15,13 @@ import type { IStockService } from "../stock/interfaces/istock.service";
 import type { IInvoiceRepository } from "./interfaces/iinvoice.repository";
 import type { IInvoiceService } from "./interfaces/iinvoice.service";
 import { stockQuantityOf } from "./invoice.rules";
-import type { InvoiceDetailDto, InvoicePrintDto, InvoiceSummaryDto, ListInvoicesQuery } from "./invoice.types";
+import type {
+  InvoiceDetailDto,
+  InvoicePrintDto,
+  InvoiceSummaryDto,
+  ListInvoicesQuery,
+  VehicleHistoryBillDto,
+} from "./invoice.types";
 
 @injectable()
 export class InvoiceService implements IInvoiceService {
@@ -103,6 +109,14 @@ export class InvoiceService implements IInvoiceService {
     };
   }
 
+  async vehicleHistory(auth: AuthContext, q: string): Promise<VehicleHistoryBillDto[]> {
+    const branches = await this.branches.list(auth.businessId, { includeInactive: true, ids: auth.branchIds });
+    return this.invoices.vehicleHistory(
+      branches.map((b) => b.id),
+      q,
+    );
+  }
+
   async setVehicleNumber(auth: AuthContext, id: string, vehicleNumber: string | null): Promise<InvoiceDetailDto> {
     const before = await this.getById(auth, id);
     if (before.kind === "OPENING_BALANCE") throw conflict(`${before.number} is old dues, not a sale`);
@@ -128,6 +142,8 @@ export class InvoiceService implements IInvoiceService {
       throw conflict(`${before.number} has payments; reverse them before cancelling these old dues`);
     if (before.creditNotes.length)
       throw conflict(`${before.number} has credit notes; return the remaining items with another credit note instead`);
+    if (before.edoc?.einvoiceStatus === "GENERATED")
+      throw conflict(`${before.number} has an e-invoice (IRN); cancel the e-invoice first`);
     const shiftId = await this.shifts.findOpenId(before.branch.id, auth.userId);
 
     await this.uow.run(async (tx) => {
@@ -161,7 +177,28 @@ export class InvoiceService implements IInvoiceService {
         { allowNegative: true },
       );
 
-      // Money taken is refunded by the method it came in.
+      // Old parts taken in exchange go back to the customer; sold serials go back on the shelf.
+      const exchanges = await this.invoices.findExchanges(tx, id);
+      if (exchanges.length) {
+        await this.stock.post(
+          tx,
+          auth,
+          exchanges.map((e) => ({
+            branchId: inv.branchId,
+            itemId: e.itemId,
+            type: "EXCHANGE_CANCEL" as const,
+            quantity: -e.quantity,
+            refType: "Invoice",
+            refId: id,
+            refNo: inv.number,
+            note: reason,
+          })),
+          { allowNegative: true },
+        );
+      }
+      await this.invoices.returnSerialsToStock(tx, id, inv.branchId);
+
+      // Money taken is refunded by the method it came in (an exchange is "refunded" by handing the part back).
       for (const { mode, amountPaise } of await this.invoices.paymentsByMode(tx, id)) {
         if (amountPaise <= 0) continue;
         await this.invoices.createPayment(tx, {

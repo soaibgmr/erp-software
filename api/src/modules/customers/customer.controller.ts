@@ -2,11 +2,29 @@ import { inject, injectable } from "inversify";
 import type { Request, Response } from "express";
 import { TYPES } from "../../config/ioc.types";
 import { sendCreated, sendPaginated, sendSuccess } from "../../common/api-response";
+import type { ICustomerLedgerService } from "./interfaces/icustomer-ledger.service";
 import type { ICustomerService } from "./interfaces/icustomer.service";
 
 @injectable()
 export class CustomerController {
-  constructor(@inject(TYPES.CustomerService) private readonly customerService: ICustomerService) {}
+  constructor(
+    @inject(TYPES.CustomerService) private readonly customerService: ICustomerService,
+    @inject(TYPES.CustomerLedgerService) private readonly ledgers: ICustomerLedgerService,
+  ) {}
+
+  // Statement: JSON, or a CSV / Excel download (no envelope).
+  ledger = async (_req: Request, res: Response) => {
+    const { auth, params, query, branchId } = res.locals;
+    if (query.format !== "json") {
+      const file = await this.ledgers.ledgerFile(auth, params.id, branchId, query);
+      res.setHeader("Content-Type", file.contentType);
+      res.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
+      res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+      res.status(200).send(file.body);
+      return;
+    }
+    sendSuccess(res, await this.ledgers.ledger(auth, params.id, branchId, query));
+  };
 
   list = async (_req: Request, res: Response) => {
     sendPaginated(res, await this.customerService.list(res.locals.auth, res.locals.query));

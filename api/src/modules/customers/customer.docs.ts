@@ -1,4 +1,4 @@
-import { CUSTOMER_TYPES } from "@erp-software/shared";
+import { CUSTOMER_TYPES, PRICE_LEVELS } from "@erp-software/shared";
 import {
   fromZod,
   operation,
@@ -11,6 +11,7 @@ import {
 } from "../../docs/openapi.helpers";
 import {
   createCustomerSchema,
+  customerLedgerQuerySchema,
   listCustomersQuerySchema,
   lookupCustomerQuerySchema,
   updateCustomerSchema,
@@ -36,6 +37,8 @@ export const customerSchemas: Record<string, SchemaObject> = {
       gstin: s,
       creditLimit: { type: "string", example: "50000.00" },
       creditDays: { type: "integer" },
+      priceLevel: { type: "string", enum: [...PRICE_LEVELS], description: "Which item price the customer pays." },
+      commissionPercent: { type: "string", example: "2.50", description: "Mechanics: commission on referred bills." },
       notes: s,
       createdAt: { type: "string", format: "date-time" },
       updatedAt: { type: "string", format: "date-time" },
@@ -70,6 +73,16 @@ export const customerPaths: Paths = {
       description: "`q` is a 10-digit mobile or an email. Returns `data: null` when no active customer matches.",
       parameters: queryParams(lookupCustomerQuerySchema),
       responses: { 200: success("Customer or null", { oneOf: [ref("Customer"), { type: "null" }] }) },
+    }),
+  },
+  "/api/v1/customers/{id}/ledger": {
+    get: operation({
+      tag,
+      summary: "Customer statement (ledger)",
+      description:
+        "Bills, old dues, payments, refunds and credit notes with a running balance. `branchId` = a branch or `all` (default: every branch the user can see). `format=csv|xlsx` downloads a file instead of the JSON envelope.",
+      parameters: [pathParam("id"), ...queryParams(customerLedgerQuerySchema)],
+      responses: { 200: success("Statement", { type: "object" }) },
     }),
   },
   "/api/v1/customers/{id}": {

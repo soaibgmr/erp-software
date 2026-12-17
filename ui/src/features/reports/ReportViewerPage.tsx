@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Download, FileJson, FileSpreadsheet, Inbox } from "lucide-react";
-import { reportDefinition, SALES_GROUP_BY_LABELS, SALES_GROUP_BYS, type SalesGroupBy } from "@erp-software/shared";
+import { reportDefinition, reportGroupByLabel, reportGroupBys, type ReportGroupBy } from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -33,15 +33,14 @@ function Viewer({ name }: { name: string }) {
   const from = params.get("from") ?? monthStart();
   const to = params.get("to") ?? today();
   const scope: BranchScopeOption = params.get("scope") === "all" ? "all" : "branch";
-  const groupBy = (SALES_GROUP_BYS as readonly string[]).includes(params.get("groupBy") ?? "")
-    ? (params.get("groupBy") as SalesGroupBy)
-    : "invoice";
-  const isSales = name === "sales-register";
+  // Reports with a "group by" list their choices in shared; the first is the default.
+  const groupChoices = reportGroupBys(def.name);
+  const groupBy = groupChoices?.find((g) => g.value === params.get("groupBy"))?.value ?? groupChoices?.[0]?.value;
 
   const reportParams: ReportParams = {
     ...(def.dated && { from, to }),
     scope,
-    ...(isSales && { groupBy }),
+    ...(groupBy && { groupBy }),
   };
   const query = useReport(name, reportParams);
   const data = query.data;
@@ -158,17 +157,22 @@ function Viewer({ name }: { name: string }) {
               </Field>
             </>
           )}
-          {isSales && (
-            <Field label="Group by" className="w-44">
+          {groupChoices && (
+            <Field label={reportGroupByLabel(def.name)} className="w-44">
               {(f) => (
                 <Select
                   {...f}
                   value={groupBy}
-                  onChange={(e) => set({ groupBy: e.target.value === "invoice" ? undefined : e.target.value })}
+                  onChange={(e) =>
+                    set({
+                      groupBy:
+                        e.target.value === groupChoices[0]!.value ? undefined : (e.target.value as ReportGroupBy),
+                    })
+                  }
                 >
-                  {SALES_GROUP_BYS.map((g) => (
-                    <option key={g} value={g}>
-                      {SALES_GROUP_BY_LABELS[g]}
+                  {groupChoices.map((g) => (
+                    <option key={g.value} value={g.value}>
+                      {g.label}
                     </option>
                   ))}
                 </Select>

@@ -51,6 +51,7 @@ export const TYPES = {
   // Customers
   CustomerRepository: Symbol.for("CustomerRepository"),
   CustomerService: Symbol.for("CustomerService"),
+  CustomerLedgerService: Symbol.for("CustomerLedgerService"),
   CustomerController: Symbol.for("CustomerController"),
 
   // Audit
@@ -77,6 +78,14 @@ export const TYPES = {
   OrderListRepository: Symbol.for("OrderListRepository"),
   OrderListService: Symbol.for("OrderListService"),
   OrderListController: Symbol.for("OrderListController"),
+  StockCountRepository: Symbol.for("StockCountRepository"),
+  StockCountService: Symbol.for("StockCountService"),
+  StockCountController: Symbol.for("StockCountController"),
+  // GST e-invoice / e-way bill
+  GspProvider: Symbol.for("GspProvider"),
+  EdocRepository: Symbol.for("EdocRepository"),
+  EdocService: Symbol.for("EdocService"),
+  EdocController: Symbol.for("EdocController"),
 
   // Stock
   StockRepository: Symbol.for("StockRepository"),
@@ -112,6 +121,25 @@ export const TYPES = {
   OpeningBalanceService: Symbol.for("OpeningBalanceService"),
   CreditNoteService: Symbol.for("CreditNoteService"),
   InvoiceController: Symbol.for("InvoiceController"),
+
+  // Purchases (back since 2026-12-16): suppliers, bills, debit notes, supplier payments, orders
+  SupplierRepository: Symbol.for("SupplierRepository"),
+  SupplierService: Symbol.for("SupplierService"),
+  SupplierController: Symbol.for("SupplierController"),
+  PurchaseRepository: Symbol.for("PurchaseRepository"),
+  PurchaseBillService: Symbol.for("PurchaseBillService"),
+  DebitNoteService: Symbol.for("DebitNoteService"),
+  SupplierPaymentService: Symbol.for("SupplierPaymentService"),
+  PurchaseController: Symbol.for("PurchaseController"),
+  PurchaseOrderRepository: Symbol.for("PurchaseOrderRepository"),
+  PurchaseOrderService: Symbol.for("PurchaseOrderService"),
+  PurchaseOrderController: Symbol.for("PurchaseOrderController"),
+  WarrantyRepository: Symbol.for("WarrantyRepository"),
+  WarrantyService: Symbol.for("WarrantyService"),
+  WarrantyController: Symbol.for("WarrantyController"),
+  DataExportRepository: Symbol.for("DataExportRepository"),
+  DataExportService: Symbol.for("DataExportService"),
+  DataExportController: Symbol.for("DataExportController"),
 
   // Dashboard and reports
   ReportRepository: Symbol.for("ReportRepository"),

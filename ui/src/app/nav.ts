@@ -6,6 +6,8 @@ import {
   Monitor,
   Package,
   Settings,
+  ShieldCheck,
+  ShoppingCart,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -42,6 +44,13 @@ export const NAV: { section: string; items: NavItem[] }[] = [
         permissions: ["invoice.view", "invoice.create"],
       },
       { label: "Customers", to: "/customers", icon: Users, permissions: ["customer.view", "customer.manage"] },
+      {
+        label: "Warranty",
+        to: "/warranty",
+        icon: ShieldCheck,
+        permissions: ["warranty.view", "warranty.manage"],
+        description: "Warranty check by serial number and claims",
+      },
     ],
   },
   {
@@ -52,6 +61,18 @@ export const NAV: { section: string; items: NavItem[] }[] = [
         to: "/inventory",
         icon: Package,
         permissions: ["inventory.view", "inventory.manage"],
+      },
+    ],
+  },
+  {
+    section: "Purchases",
+    items: [
+      {
+        label: "Purchases",
+        to: "/purchases",
+        icon: ShoppingCart,
+        permissions: ["purchase.view", "purchase.manage", "supplier.view", "supplier.manage", "supplier.pay"],
+        description: "Supplier bills, orders, payments and returns",
       },
     ],
   },

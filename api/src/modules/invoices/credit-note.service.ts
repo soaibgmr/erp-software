@@ -103,6 +103,9 @@ export class CreditNoteService implements ICreditNoteService {
         })),
       });
       for (const p of parts) await this.invoices.addReturned(tx, p.line.id, p.qty);
+      // A line returned in full puts its serial-numbered units back in stock.
+      const fullyReturned = parts.filter((p) => p.line.returned + p.qty >= p.line.quantity).map((p) => p.line.id);
+      if (fullyReturned.length) await this.invoices.returnSerialsToStock(tx, inv.id, branchId, fullyReturned);
 
       // Returned parts go back on the shelf.
       await this.stock.post(

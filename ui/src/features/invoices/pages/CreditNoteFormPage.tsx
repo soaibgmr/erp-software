@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { formatINR, formatQty, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type PaymentMethod } from "@erp-software/shared";
+import {
+  formatINR,
+  formatQty,
+  PAYMENT_METHOD_LABELS,
+  MONEY_PAYMENT_METHODS,
+  type PaymentMethod,
+} from "@erp-software/shared";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/Controls";
@@ -223,7 +229,7 @@ function CreditNoteForm({ invoice }: { invoice: InvoiceDetail }) {
                 >
                   {(p) => (
                     <Select {...p} value={refundMode} onChange={(e) => setRefundMode(e.target.value as PaymentMethod)}>
-                      {PAYMENT_METHODS.map((m) => (
+                      {MONEY_PAYMENT_METHODS.map((m) => (
                         <option key={m} value={m}>
                           {PAYMENT_METHOD_LABELS[m]}
                         </option>

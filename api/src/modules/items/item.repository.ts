@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
 import { Prisma, PrismaClient } from "@prisma/client";
+import { partNumberKey } from "@erp-software/shared";
 import { TYPES } from "../../config/ioc.types";
 import type { Paginated } from "../../common/pagination";
 import type { Db } from "../../common/prisma-types";
@@ -20,6 +21,19 @@ const stockSelect = {
   binLocation: true,
 } satisfies Prisma.BranchStockSelect;
 
+// Mechanic / dealer / wholesale prices and quantity prices (POS and bill pricing).
+const pricingSelect = {
+  levelPrices: { select: { level: true, price: true } },
+  qtyBreaks: { select: { minQty: true, price: true }, orderBy: { minQty: "asc" } },
+} satisfies Prisma.ItemSelect;
+
+type PricingRow = Prisma.ItemGetPayload<{ select: typeof pricingSelect }>;
+
+const toPricing = (r: PricingRow) => ({
+  levelPrices: Object.fromEntries(r.levelPrices.map((p) => [p.level, p.price.toFixed(2)])),
+  qtyBreaks: r.qtyBreaks.map((b) => ({ minQty: b.minQty.toFixed(3), price: b.price.toFixed(2) })),
+});
+
 const itemSelect = (branchId: string | undefined) =>
   ({
     id: true,
@@ -33,19 +47,54 @@ const itemSelect = (branchId: string | undefined) =>
     mrp: true,
     salePrice: true,
     purchasePrice: true,
+    avgCost: true,
+    lastPurchaseRate: true,
+    lastPurchasedAt: true,
     taxInclusive: true,
     isActive: true,
+    trackSerials: true,
+    warrantyMonths: true,
+    isScrap: true,
     createdAt: true,
     updatedAt: true,
+    ...pricingSelect,
     category: { select: { id: true, name: true } },
     brand: { select: { id: true, name: true } },
     barcodes: { select: { code: true }, orderBy: { createdAt: "asc" } },
     compatibility: {
       where: { vehicleModel: { deletedAt: null } },
-      select: { vehicleModel: { select: { id: true, name: true, make: { select: { name: true } } } } },
+      select: {
+        vehicleModel: {
+          select: { id: true, name: true, variant: true, yearFrom: true, yearTo: true, make: { select: { name: true } } },
+        },
+      },
+    },
+    partNumbers: { select: { kind: true, number: true, brandName: true }, orderBy: { createdAt: "asc" } },
+    alternates: {
+      where: { alternate: { deletedAt: null } },
+      select: {
+        alternate: {
+          select: {
+            id: true,
+            sku: true,
+            name: true,
+            salePrice: true,
+            isActive: true,
+            brand: { select: { name: true } },
+            stock: { where: { branchId: branchId ?? NO_BRANCH }, select: stockSelect },
+          },
+        },
+      },
     },
     stock: { where: { branchId: branchId ?? NO_BRANCH }, select: stockSelect },
   }) satisfies Prisma.ItemSelect;
+
+// Margin on the sale price before GST, against the average cost (else the typed purchase price).
+const marginOf = (sale: Prisma.Decimal, inclusive: boolean, gstRate: Prisma.Decimal, cost: Prisma.Decimal): string | null => {
+  const net = inclusive ? Number(sale) / (1 + Number(gstRate) / 100) : Number(sale);
+  if (net <= 0 || Number(cost) <= 0) return null;
+  return (((net - Number(cost)) * 100) / net).toFixed(2);
+};
 
 type ItemRow = Prisma.ItemGetPayload<{ select: ReturnType<typeof itemSelect> }>;
 
@@ -63,16 +112,49 @@ const toDto = (r: ItemRow, branchId: string | undefined): ItemResponseDto => ({
   mrp: r.mrp?.toFixed(2) ?? null,
   salePrice: r.salePrice.toFixed(2),
   purchasePrice: r.purchasePrice.toFixed(2),
+  avgCost: r.avgCost?.toFixed(2) ?? null,
+  lastPurchaseRate: r.lastPurchaseRate?.toFixed(2) ?? null,
+  lastPurchasedAt: r.lastPurchasedAt,
+  marginPercent: marginOf(r.salePrice, r.taxInclusive, r.gstRate, r.avgCost ?? r.purchasePrice),
   taxInclusive: r.taxInclusive,
   isActive: r.isActive,
+  trackSerials: r.trackSerials,
+  warrantyMonths: r.warrantyMonths,
+  isScrap: r.isScrap,
   barcodes: r.barcodes.map((b) => b.code),
   compatibleModels: r.compatibility
-    .map((c) => ({ id: c.vehicleModel.id, name: c.vehicleModel.name, makeName: c.vehicleModel.make.name }))
+    .map((c) => ({
+      id: c.vehicleModel.id,
+      name: c.vehicleModel.name,
+      makeName: c.vehicleModel.make.name,
+      variant: c.vehicleModel.variant,
+      yearFrom: c.vehicleModel.yearFrom,
+      yearTo: c.vehicleModel.yearTo,
+    }))
     .sort((a, b) => `${a.makeName} ${a.name}`.localeCompare(`${b.makeName} ${b.name}`)),
+  partNumbers: r.partNumbers,
+  ...toPricing(r),
+  alternates: r.alternates
+    .map(({ alternate: a }) => ({
+      id: a.id,
+      sku: a.sku,
+      name: a.name,
+      brandName: a.brand?.name ?? null,
+      salePrice: a.salePrice.toFixed(2),
+      isActive: a.isActive,
+      available: branchId ? toStockDto(a.stock[0] ?? { ...emptyRow, branchId }).available : null,
+    }))
+    .sort((a, b) => Number(b.available ?? 0) - Number(a.available ?? 0) || a.name.localeCompare(b.name)),
   stock: branchId ? toStockDto(r.stock[0] ?? { ...emptyRow, branchId }) : null,
   createdAt: r.createdAt,
   updatedAt: r.updatedAt,
 });
+
+// Only levels with a price get a row; a blank price means "pays the sale price".
+const levelPriceRows = (prices: NonNullable<ItemWriteData["levelPrices"]>) =>
+  Object.entries(prices).flatMap(([level, price]) =>
+    price != null && price > 0 ? [{ level: level as "MECHANIC" | "DEALER" | "WHOLESALE", price }] : [],
+  );
 
 const emptyRow = { onHand: 0, reserved: 0, inTransit: 0, minLevel: 0, reorderQty: 0, binLocation: null };
 
@@ -88,8 +170,12 @@ const searchSelect = (branchId: string | undefined) =>
     mrp: true,
     salePrice: true,
     taxInclusive: true,
+    trackSerials: true,
+    isScrap: true,
+    ...pricingSelect,
     brand: { select: { name: true } },
     barcodes: { select: { code: true } },
+    partNumbers: { select: { numberKey: true } },
     stock: { where: { branchId: branchId ?? NO_BRANCH }, select: stockSelect },
   }) satisfies Prisma.ItemSelect;
 
@@ -110,7 +196,14 @@ function toSearchDto(r: SearchRow, branchId: string | undefined, term: string): 
     mrp: r.mrp?.toFixed(2) ?? null,
     salePrice: r.salePrice.toFixed(2),
     taxInclusive: r.taxInclusive,
-    exact: r.sku === upper || r.oemPartNo?.toUpperCase() === upper || r.barcodes.some((b) => b.code === term),
+    trackSerials: r.trackSerials,
+    isScrap: r.isScrap,
+    ...toPricing(r),
+    exact:
+      r.sku === upper ||
+      r.oemPartNo?.toUpperCase() === upper ||
+      r.barcodes.some((b) => b.code === term) ||
+      r.partNumbers.some((p) => p.numberKey === partNumberKey(term)),
     stock: stock && {
       onHand: stock.onHand,
       reserved: stock.reserved,
@@ -121,28 +214,37 @@ function toSearchDto(r: SearchRow, branchId: string | undefined, term: string): 
 }
 
 // Each word must match name, SKU, OEM number or brand: "oil filter swift" finds "Oil filter - Swift VXi".
+// Part numbers (OEM, other brands', old numbers) also match, ignoring spaces and dashes.
 function wordsWhere(search: string): Prisma.ItemWhereInput[] {
   return search
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 6)
-    .map((w) => ({
-      OR: [
-        { name: { contains: w, mode: "insensitive" } },
-        { sku: { contains: w, mode: "insensitive" } },
-        { oemPartNo: { contains: w, mode: "insensitive" } },
-        { brand: { name: { contains: w, mode: "insensitive" } } },
-      ],
-    }));
+    .map((w) => {
+      const key = partNumberKey(w);
+      return {
+        OR: [
+          { name: { contains: w, mode: "insensitive" } },
+          { sku: { contains: w, mode: "insensitive" } },
+          { oemPartNo: { contains: w, mode: "insensitive" } },
+          { brand: { name: { contains: w, mode: "insensitive" } } },
+          ...(key.length >= 3 ? [{ partNumbers: { some: { numberKey: { contains: key } } } }] : []),
+        ],
+      };
+    });
 }
 
-const exactWhere = (term: string): Prisma.ItemWhereInput => ({
-  OR: [
-    { sku: { equals: term, mode: "insensitive" } },
-    { oemPartNo: { equals: term, mode: "insensitive" } },
-    { barcodes: { some: { code: term } } },
-  ],
-});
+const exactWhere = (term: string): Prisma.ItemWhereInput => {
+  const key = partNumberKey(term);
+  return {
+    OR: [
+      { sku: { equals: term, mode: "insensitive" } },
+      { oemPartNo: { equals: term, mode: "insensitive" } },
+      { barcodes: { some: { code: term } } },
+      ...(key ? [{ partNumbers: { some: { numberKey: key } } }] : []),
+    ],
+  };
+};
 
 @injectable()
 export class ItemRepository implements IItemRepository {
@@ -164,6 +266,12 @@ export class ItemRepository implements IItemRepository {
       brandId: q.brandId,
       isActive: q.isActive,
       ...(q.search && { OR: [exactWhere(q.search), { AND: wordsWhere(q.search) }] }),
+      // "Fits this vehicle": the model itself, or any model of the make.
+      ...(q.vehicleModelId && { compatibility: { some: { vehicleModelId: q.vehicleModelId } } }),
+      ...(!q.vehicleModelId &&
+        q.makeId && { compatibility: { some: { vehicleModel: { makeId: q.makeId, deletedAt: null } } } }),
+      ...(q.inStock && branchId && { stock: { some: { branchId, onHand: { gt: 0 } } } }),
+      ...(q.isScrap !== undefined && { isScrap: q.isScrap }),
     };
     const orderBy: Prisma.ItemOrderByWithRelationInput =
       q.sort === "sku" ? { sku: "asc" } : q.sort === "recent" ? { createdAt: "desc" } : { name: "asc" };
@@ -237,26 +345,61 @@ export class ItemRepository implements IItemRepository {
     return rows.map((r) => ({ code: r.code, itemId: r.itemId, itemName: r.item.name }));
   }
 
+  async countActiveItems(businessId: string, ids: string[]): Promise<number> {
+    if (!ids.length) return 0;
+    return this.prisma.item.count({ where: { businessId, id: { in: ids }, deletedAt: null } });
+  }
+
   async countActiveModels(businessId: string, ids: string[]): Promise<number> {
     if (!ids.length) return 0;
     return this.prisma.vehicleModel.count({ where: { businessId, id: { in: ids }, deletedAt: null } });
   }
 
   async create(businessId: string, data: ItemWriteData, db: Db = this.prisma): Promise<{ id: string }> {
-    const { barcodes = [], compatibleModelIds = [], ...scalars } = data;
-    return db.item.create({
-      data: {
-        ...(scalars as Prisma.ItemUncheckedCreateInput),
-        businessId,
-        barcodes: { create: barcodes.map((code) => ({ code, businessId })) },
-        compatibility: { create: compatibleModelIds.map((vehicleModelId) => ({ vehicleModelId })) },
-      },
-      select: { id: true },
+    const {
+      barcodes = [],
+      compatibleModelIds = [],
+      partNumbers = [],
+      alternateIds = [],
+      levelPrices = {},
+      qtyBreaks = [],
+      ...scalars
+    } = data;
+    const work = async (tx: Db) => {
+      const row = await tx.item.create({
+        data: {
+          ...(scalars as Prisma.ItemUncheckedCreateInput),
+          businessId,
+          barcodes: { create: barcodes.map((code) => ({ code, businessId })) },
+          compatibility: { create: compatibleModelIds.map((vehicleModelId) => ({ vehicleModelId })) },
+          partNumbers: { create: partNumbers.map((p) => ({ ...p, numberKey: partNumberKey(p.number), businessId })) },
+          levelPrices: { create: levelPriceRows(levelPrices).map((p) => ({ ...p, businessId })) },
+          qtyBreaks: { create: qtyBreaks.map((b) => ({ ...b, businessId })) },
+        },
+        select: { id: true },
+      });
+      await this.setAlternates(tx, businessId, row.id, alternateIds);
+      return row;
+    };
+    return db === this.prisma ? this.prisma.$transaction((tx) => work(tx)) : work(db);
+  }
+
+  // Alternates are kept both ways: replacing A's set also adds/removes A on each partner.
+  private async setAlternates(tx: Db, businessId: string, itemId: string, ids: string[]) {
+    const unique = [...new Set(ids)].filter((id) => id !== itemId);
+    await tx.itemAlternate.deleteMany({ where: { OR: [{ itemId }, { alternateItemId: itemId }] } });
+    if (!unique.length) return;
+    await tx.itemAlternate.createMany({
+      data: unique.flatMap((other) => [
+        { businessId, itemId, alternateItemId: other },
+        { businessId, itemId: other, alternateItemId: itemId },
+      ]),
+      skipDuplicates: true,
     });
   }
 
   async update(businessId: string, id: string, data: ItemWriteData, db?: Db): Promise<boolean> {
-    const { barcodes, compatibleModelIds, ...scalars } = data;
+    const { barcodes, compatibleModelIds, partNumbers, alternateIds, levelPrices, qtyBreaks, ...scalars } = data;
     const work = async (tx: Db) => {
       const { count } = await tx.item.updateMany({ where: { id, businessId, deletedAt: null }, data: scalars });
       if (!count) return false;
@@ -269,6 +412,23 @@ export class ItemRepository implements IItemRepository {
         await tx.itemCompatibility.createMany({
           data: compatibleModelIds.map((vehicleModelId) => ({ itemId: id, vehicleModelId })),
         });
+      }
+      if (partNumbers) {
+        await tx.itemPartNumber.deleteMany({ where: { itemId: id } });
+        await tx.itemPartNumber.createMany({
+          data: partNumbers.map((p) => ({ ...p, itemId: id, businessId, numberKey: partNumberKey(p.number) })),
+        });
+      }
+      if (alternateIds) await this.setAlternates(tx, businessId, id, alternateIds);
+      if (levelPrices) {
+        await tx.itemLevelPrice.deleteMany({ where: { itemId: id } });
+        await tx.itemLevelPrice.createMany({
+          data: levelPriceRows(levelPrices).map((p) => ({ ...p, itemId: id, businessId })),
+        });
+      }
+      if (qtyBreaks) {
+        await tx.itemQtyBreak.deleteMany({ where: { itemId: id } });
+        await tx.itemQtyBreak.createMany({ data: qtyBreaks.map((b) => ({ ...b, itemId: id, businessId })) });
       }
       return true;
     };

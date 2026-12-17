@@ -8,11 +8,16 @@ import type {
   OpenDocumentRow,
   PaymentsByModeRow,
   Period,
+  PurchaseRegisterRow,
+  PurchaseTaxRow,
+  ReportGroupKey,
+  SalesProfitRow,
   SalesByCategoryRow,
   SalesByCustomerRow,
   SalesByDayRow,
   SalesByItemRow,
   SalesInvoiceRow,
+  ReferralRow,
   ShiftReportRow,
   StockMovementRow,
   StockValuationRow,
@@ -29,6 +34,8 @@ export interface IReportRepository {
   paymentsByMode(branchIds: string[], p: Period): Promise<PaymentsByModeRow[]>;
   dayBook(branchIds: string[], p: Period): Promise<DayBookRow[]>;
   shifts(branchIds: string[], p: Period): Promise<ShiftReportRow[]>;
+  // Sales bills with a referring mechanic, by bill date.
+  referrals(branchIds: string[], p: Period): Promise<ReferralRow[]>;
   // Non-cancelled invoices, one row per invoice and GST rate.
   gstInvoiceRates(branchIds: string[], p: Period): Promise<GstInvoiceRateRow[]>;
   gstCreditNoteRates(branchIds: string[], p: Period): Promise<GstCreditNoteRateRow[]>;
@@ -38,5 +45,14 @@ export interface IReportRepository {
   stockValuation(branchIds: string[]): Promise<StockValuationRow[]>;
   stockMovement(branchIds: string[], p: Period): Promise<StockMovementRow[]>;
   customerPayments(branchIds: string[], p: Period): Promise<CustomerPaymentRow[]>;
+  salesProfit(branchIds: string[], p: Period, groupBy: ReportGroupKey): Promise<SalesProfitRow[]>;
+  purchaseRegister(
+    branchIds: string[],
+    p: Period,
+    groupBy: "bill" | "day" | "supplier" | "item",
+    supplierId?: string,
+  ): Promise<PurchaseRegisterRow[]>;
+  openPurchaseBills(branchIds: string[]): Promise<OpenDocumentRow[]>;
+  purchaseTax(branchIds: string[], p: Period): Promise<PurchaseTaxRow[]>;
   businessName(businessId: string): Promise<{ legalName: string; gstin: string | null }>;
 }

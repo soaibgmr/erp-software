@@ -16,6 +16,7 @@ import { authFor, FakeAudit, FakeLimiter, ids, stub } from "../test/fakes";
 import type { IDocumentSequenceService } from "./document-sequences/interfaces/idocument-sequence.service";
 import type { IInvoiceRepository } from "./invoices/interfaces/iinvoice.repository";
 import type { ICartPricer, IInvoiceMailer, IInvoiceService } from "./invoices/interfaces/iinvoice.service";
+import type { IWarrantyService } from "./warranty/interfaces/iwarranty.service";
 import { invoiceMail } from "./mail/mail.templates";
 import { InvoicePostingService } from "./invoices/invoice-posting.service";
 import { InvoiceService } from "./invoices/invoice.service";
@@ -23,6 +24,8 @@ import { creditLineAmounts, creditTotal, deriveStatus, roundToRupee } from "./in
 import { PaymentService } from "./invoices/payment.service";
 import type {
   CreateInvoiceData,
+  CreatePaymentData,
+  SaleItemRow,
   CreditableLine,
   CustomerCredit,
   InvoiceDetailDto,
@@ -136,6 +139,8 @@ const customer: CustomerCredit = {
   creditDays: 15,
   outstanding: "800.00",
   availableCredit: "200.00",
+  priceLevel: "RETAIL",
+  commissionPercent: "0.00",
 };
 
 function priced(
@@ -191,6 +196,9 @@ function priced(
         igstPaise: 0,
         totalPaise: 118_000,
         available: 10,
+        trackSerials: false,
+        serials: [],
+        warrantyMonths: 0,
       },
     ],
     totals: {
@@ -219,6 +227,8 @@ function posting(opts: {
   lockedOutstandingPaise?: number;
   // false = a manager closed the shift between the first check and the charge's transaction.
   shiftStillOpen?: boolean;
+  // Items the exchange lines resolve to.
+  saleItems?: SaleItemRow[];
 }) {
   const limiter = new FakeLimiter();
   const emailed: { invoiceId: string; to: string }[] = [];
@@ -228,6 +238,9 @@ function posting(opts: {
     },
   });
   const created: CreateInvoiceData[] = [];
+  const payments: CreatePaymentData[] = [];
+  const exchanges: { itemId: string; value: string; quantity: string }[] = [];
+  const sold: Parameters<IWarrantyService["recordSale"]>[2][] = [];
   const moves: StockMovement[][] = [];
   const keys = new Map<string, { scope: string; requestHash: string; resourceId: string }>();
   const uow: IUnitOfWork = { run: (work) => work(tx) };
@@ -236,7 +249,15 @@ function posting(opts: {
       created.push(data);
       return { id: data.id ?? `inv-${created.length}` };
     },
-    createPayment: async () => ({ id: "p" }),
+    createPayment: async (_db, data) => {
+      payments.push(data);
+      return { id: "p" };
+    },
+    findSaleItems: async () => opts.saleItems ?? [],
+    lineIds: async () => [{ id: "line-1", lineNo: 1 }],
+    createExchanges: async (_db, rows) => {
+      exchanges.push(...rows);
+    },
     addOutboxEvent: async () => {},
     lockCustomerOutstanding: async () =>
       opts.lockedOutstandingPaise ?? Math.round(Number(opts.price.customer?.outstanding ?? 0) * 100),
@@ -293,8 +314,13 @@ function posting(opts: {
     new FakeAudit(),
     mailer,
     limiter,
+    stub<IWarrantyService>({
+      recordSale: async (_db, _auth, sale) => {
+        sold.push(sale);
+      },
+    }),
   );
-  return { svc, created, moves, emailed, limiter };
+  return { svc, created, moves, emailed, limiter, payments, exchanges, sold };
 }
 
 const item = { kind: "ITEM" as const, itemId: "40000000-0000-4000-8000-000000000001", quantity: 2, discount: 0 };
@@ -629,6 +655,87 @@ describe("InvoiceService.setVehicleNumber", () => {
     await expectHttp(
       service("UNPAID", "OPENING_BALANCE").svc.setVehicleNumber(authFor("counter"), "inv-1", "4412"),
       409,
+    );
+  });
+});
+
+describe("InvoicePostingService: serials and old-part exchange", () => {
+  const counter = authFor("counter");
+  const scrapId = "40000000-0000-4000-8000-0000000000aa";
+  const scrap = (over: Partial<SaleItemRow> = {}): SaleItemRow => ({
+    id: scrapId,
+    sku: "SCRAP-BAT",
+    name: "Old battery (scrap)",
+    unit: "PCS",
+    hsnCode: null,
+    gstRate: 18,
+    salePrice: 0,
+    purchasePrice: 0,
+    taxInclusive: false,
+    isActive: true,
+    mrp: null,
+    trackSerials: false,
+    warrantyMonths: 0,
+    isScrap: true,
+    levelPrices: {},
+    qtyBreaks: [],
+    available: 0,
+    ...over,
+  });
+  const serialPriced = (serials: string[]) => {
+    const p = priced(118_000);
+    p.lines[0] = { ...p.lines[0]!, trackSerials: true, serials, warrantyMonths: 24 };
+    return p;
+  };
+
+  it("needs a serial for every unit of a serial-tracked item", async () => {
+    const { svc } = posting({ price: serialPriced(["EX1"]) });
+    const err = await expectHttp(svc.charge(counter, ids.branchA, { lines: [item], payments: cash(1180) }), 400);
+    expect(JSON.stringify(err.details)).toContain("lines.0.serials");
+  });
+
+  it("records the sold serials with the warranty length", async () => {
+    const { svc, sold } = posting({ price: serialPriced(["EX1", "EX2"]) });
+    await svc.charge(counter, ids.branchA, { lines: [item], payments: cash(1180) });
+    expect(sold[0]!.serials).toEqual([
+      { itemId: item.itemId, serial: "EX1", invoiceLineId: "line-1", warrantyMonths: 24 },
+      { itemId: item.itemId, serial: "EX2", invoiceLineId: "line-1", warrantyMonths: 24 },
+    ]);
+  });
+
+  it("takes an old battery as part payment: scrap stock in, EXCHANGE payment", async () => {
+    const { svc, created, moves, payments, exchanges } = posting({ price: priced(118_000), saleItems: [scrap()] });
+    await svc.charge(counter, ids.branchA, {
+      lines: [item],
+      payments: cash(1000),
+      exchanges: [{ itemId: scrapId, quantity: 1, value: 180 }],
+    });
+    expect(created[0]).toMatchObject({ status: "PAID", paidTotal: "1180.00" });
+    expect(moves[0]).toContainEqual(
+      expect.objectContaining({ itemId: scrapId, type: "EXCHANGE_IN", quantity: 1, unitCost: 180 }),
+    );
+    expect(payments).toContainEqual(expect.objectContaining({ mode: "EXCHANGE", amount: "180.00" }));
+    expect(exchanges[0]).toMatchObject({ itemId: scrapId, value: "180.00", quantity: "1.000" });
+  });
+
+  it("refuses an exchange item that isn't scrap, and an exchange worth more than the bill", async () => {
+    const notScrap = posting({ price: priced(118_000), saleItems: [scrap({ isScrap: false })] });
+    await expectHttp(
+      notScrap.svc.charge(counter, ids.branchA, {
+        lines: [item],
+        payments: cash(1000),
+        exchanges: [{ itemId: scrapId, quantity: 1, value: 180 }],
+      }),
+      400,
+    );
+    const tooMuch = posting({ price: priced(118_000), saleItems: [scrap()] });
+    await expectHttp(
+      tooMuch.svc.charge(counter, ids.branchA, {
+        lines: [item],
+        payments: cash(1100),
+        exchanges: [{ itemId: scrapId, quantity: 1, value: 180 }],
+      }),
+      400,
     );
   });
 });

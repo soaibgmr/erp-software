@@ -1,5 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { StockAdjustmentStatus, StockStatus, StockTransferStatus } from "@erp-software/shared";
+import type {
+  StockAdjustmentStatus,
+  StockCountCreate,
+  StockCountStatus,
+  StockStatus,
+  StockTransferStatus,
+  VehicleType,
+} from "@erp-software/shared";
 import { useAuth } from "@/app/auth";
 import { api } from "@/lib/api-client";
 import type {
@@ -7,6 +14,7 @@ import type {
   Category,
   HsnSac,
   ImportReport,
+  Item,
   ItemDetail,
   ItemSearchResult,
   ItemStock,
@@ -15,10 +23,13 @@ import type {
   OrderListItem,
   StockAdjustment,
   StockAdjustmentDetail,
+  StockCount,
+  StockCountDetail,
   StockRow,
   StockTransfer,
   StockTransferDetail,
   VehicleMake,
+  VehicleImportResult,
   VehicleModel,
 } from "@/lib/types";
 
@@ -160,6 +171,52 @@ export function useDecideAdjustment(id: string) {
   });
 }
 
+// ---------- Stock counts (stock audit) ----------
+
+export function useStockCounts(filters: { page: number; status?: StockCountStatus }) {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ["inventory", "stock-counts", branchId, filters] as const,
+    queryFn: ({ signal }) => api.list<StockCount>("/stock-counts", { ...filters, limit: 20 }, signal),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export const stockCountKey = (id: string) => ["inventory", "stock-count", id] as const;
+
+export function useStockCount(id: string | undefined) {
+  return useQuery({
+    queryKey: stockCountKey(id ?? ""),
+    queryFn: ({ signal }) => api.get<StockCountDetail>(`/stock-counts/${id}`, undefined, signal),
+    enabled: Boolean(id),
+  });
+}
+
+export function useStartStockCount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<StockCountCreate>) => api.post<StockCountDetail>("/stock-counts", body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "stock-counts"] }),
+  });
+}
+
+export function useSaveCounts(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (lines: { itemId: string; countedQty: number | null }[]) =>
+      api.patch<StockCountDetail>(`/stock-counts/${id}/lines`, { lines }),
+    onSuccess: (data) => qc.setQueryData(stockCountKey(id), data),
+  });
+}
+
+export function useFinishStockCount(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "post" | "cancel") => api.post<StockCountDetail>(`/stock-counts/${id}/${action}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: inventoryKeys.all }),
+  });
+}
+
 // ---------- Transfers ----------
 
 export function useTransfers(filters: { page: number; direction: "all" | "in" | "out"; status?: StockTransferStatus }) {
@@ -257,7 +314,10 @@ interface CatalogTypes {
   vehicleModels: VehicleModel;
 }
 
-export function useCatalog<R extends CatalogResource>(resource: R, filters: { search?: string; makeId?: string } = {}) {
+export function useCatalog<R extends CatalogResource>(
+  resource: R,
+  filters: { search?: string; makeId?: string; vehicleType?: VehicleType } = {},
+) {
   return useQuery({
     queryKey: inventoryKeys.catalog(resource, filters),
     queryFn: ({ signal }) => api.get<CatalogTypes[R][]>(CATALOG_PATHS[resource], filters, signal),
@@ -274,6 +334,23 @@ export function useSaveCatalog<R extends CatalogResource>(resource: R) {
         : api.post<CatalogTypes[R]>(CATALOG_PATHS[resource], body),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["catalog"] }),
   });
+}
+
+// "Add common Indian vehicles" and the vehicle CSV import; both refresh makes and models.
+export function useVehicleBulk() {
+  const qc = useQueryClient();
+  const done = () => qc.invalidateQueries({ queryKey: ["catalog"] });
+  return {
+    loadCommon: useMutation({
+      mutationFn: (vehicleTypes: VehicleType[]) =>
+        api.post<VehicleImportResult>("/vehicle-models/load-common", { vehicleTypes }),
+      onSuccess: done,
+    }),
+    importRows: useMutation({
+      mutationFn: (rows: Record<string, string>[]) => api.post<VehicleImportResult>("/vehicle-models/import", { rows }),
+      onSuccess: done,
+    }),
+  };
 }
 
 export function useDeleteCatalog(resource: CatalogResource) {
@@ -316,5 +393,16 @@ export function useRemoveFromOrderList() {
   return useMutation({
     mutationFn: (id: string) => api.delete(`/order-list/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: inventoryKeys.all }),
+  });
+}
+
+// Scrap items (old parts taken back in exchange), for the POS exchange box.
+export function useScrapItems(enabled: boolean) {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: [...inventoryKeys.all, "scrap", branchId],
+    queryFn: ({ signal }) => api.list<Item>("/items", { isScrap: true, isActive: true, limit: 50 }, signal),
+    enabled,
+    staleTime: 60_000,
   });
 }

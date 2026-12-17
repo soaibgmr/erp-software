@@ -36,6 +36,10 @@ export function toSearchResult(item: ItemDetail): ItemSearchResult {
     mrp: item.mrp,
     salePrice: item.salePrice,
     taxInclusive: item.taxInclusive,
+    levelPrices: item.levelPrices,
+    qtyBreaks: item.qtyBreaks,
+    trackSerials: item.trackSerials,
+    isScrap: item.isScrap,
     exact: false,
     stock: item.stock && {
       onHand: item.stock.onHand,

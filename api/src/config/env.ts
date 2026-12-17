@@ -66,6 +66,10 @@ const envSchema = z
     MAIL_FROM: z.string().default("ERP Software <no-reply@example.com>"),
     // Where "new shop registered" notices go (the platform admin). Optional.
     PLATFORM_ADMIN_NOTIFY_EMAIL: z.email().optional(),
+
+    // GST e-invoice / e-way bill provider (GSP). "none": not connected (the buttons explain that);
+    // "sandbox": makes TEST IRNs and e-way bills locally for trying the flow; never valid for filing.
+    EINVOICE_PROVIDER: z.enum(["none", "sandbox"]).default("none"),
   })
   .refine((e) => e.NODE_ENV !== "production" || e.CLIENT_ID, {
     message: "CLIENT_ID is required in production",

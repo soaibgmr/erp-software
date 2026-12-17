@@ -1,4 +1,6 @@
+import type { EdocDto } from "../e-invoice/edoc.types";
 import type {
+  PriceLevel,
   CreditNoteCreate,
   CustomerType,
   InvoiceCreate,
@@ -36,6 +38,12 @@ export interface SaleItemRow {
   purchasePrice: number;
   taxInclusive: boolean;
   isActive: boolean;
+  mrp: number | null;
+  trackSerials: boolean;
+  warrantyMonths: number;
+  isScrap: boolean;
+  levelPrices: Partial<Record<"MECHANIC" | "DEALER" | "WHOLESALE", number>>;
+  qtyBreaks: { minQty: number; price: number }[];
   available: number | null; // in the branch, null if never stocked
 }
 
@@ -62,6 +70,9 @@ export interface CustomerCredit {
   creditDays: number;
   outstanding: string;
   availableCredit: string;
+  // Which item price this customer pays.
+  priceLevel: PriceLevel;
+  commissionPercent: string;
 }
 
 // A cart line with master data resolved and amounts computed.
@@ -90,6 +101,10 @@ export interface PricedLine {
   igstPaise: number;
   totalPaise: number;
   available: number | null;
+  // Items that track serials: the serials typed for the units sold, and the warranty length.
+  trackSerials: boolean;
+  serials: string[];
+  warrantyMonths: number;
 }
 
 export interface QuoteLineDto {
@@ -186,6 +201,17 @@ export interface InvoiceLineDto {
   total: string;
   returnedQty: string;
   stockUnit: string | null;
+  // Where the item sits in this branch (branch_stock.bin_location), for picking.
+  binLocation: string | null;
+  // Serial numbers of the units sold on this line, with the last day of warranty (YYYY-MM-DD).
+  serials: { serial: string; warrantyUntil: string | null }[];
+}
+
+export interface InvoiceExchangeDto {
+  itemId: string;
+  description: string;
+  quantity: string;
+  value: string;
 }
 
 export interface PaymentDto {
@@ -249,6 +275,9 @@ export interface InvoiceDetailDto extends InvoiceSummaryDto {
   igstTotal: string;
   roundOff: string;
   notes: string | null;
+  // The mechanic who sent the customer, and their commission % on this bill.
+  referredBy: { id: string; name: string; mobile: string } | null;
+  referralCommissionPercent: string | null;
   shiftId: string | null;
   createdBy: { id: string; name: string } | null;
   cancelledAt: Date | null;
@@ -257,6 +286,10 @@ export interface InvoiceDetailDto extends InvoiceSummaryDto {
   discountApprovedBy: { id: string; name: string } | null;
   creditApprovedBy: { id: string; name: string } | null;
   lines: InvoiceLineDto[];
+  // Old parts taken back (old-battery exchange); their value is paid as mode EXCHANGE.
+  exchanges: InvoiceExchangeDto[];
+  // GST e-invoice (IRN) and e-way bill; null until either is made.
+  edoc: EdocDto | null;
   payments: PaymentDto[];
   creditNotes: CreditNoteSummaryDto[];
   createdAt: Date;
@@ -288,6 +321,21 @@ export interface InvoiceListFilter extends Omit<ListInvoicesQuery, "branchId" | 
   branchIds: string[];
   from?: Date;
   to?: Date;
+}
+
+// Every bill for one vehicle number (or numbers ending in the digits typed), newest first.
+export interface VehicleHistoryBillDto {
+  id: string;
+  number: string;
+  invoiceDate: Date;
+  branch: { id: string; code: string; name: string };
+  vehicleNumber: string;
+  customerId: string | null;
+  customerName: string | null;
+  customerMobile: string | null;
+  status: InvoiceStatus;
+  grandTotal: string;
+  lines: { description: string; sku: string | null; quantity: string; unit: string; total: string }[];
 }
 
 // Everything posting needs to write in one go.
@@ -322,6 +370,8 @@ export interface CreateInvoiceData {
   paidTotal: string;
   notes: string | null;
   vehicleNumber?: string | null;
+  referredById?: string | null;
+  referralCommissionPercent?: string | null;
   discountApprovedById: string | null;
   creditApprovedById: string | null;
   createdById: string;

@@ -42,4 +42,13 @@ export class CatalogController {
       await this.catalog.remove(res.locals.auth, kind, res.locals.params.id);
       sendSuccess(res, null, { message: `${CATALOG_LABELS[kind].noun} deleted` });
     };
+
+  loadCommonVehicles: RequestHandler = async (_req, res) => {
+    const result = await this.catalog.loadCommonVehicles(res.locals.auth, res.locals.body.vehicleTypes);
+    sendSuccess(res, result, { message: `${result.modelsAdded} models added` });
+  };
+
+  importVehicles: RequestHandler = async (_req, res) => {
+    sendSuccess(res, await this.catalog.importVehicles(res.locals.auth, res.locals.body.rows));
+  };
 }

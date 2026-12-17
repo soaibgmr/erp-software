@@ -1,0 +1,331 @@
+// ---------- Purchases: suppliers, bills, returns, payments, orders ----------
+// Brought back on 2026-12-16 (it was removed on 2026-11-10). Suppliers belong to the business;
+// bills, debit notes, payments and orders belong to a branch. Money with a supplier is kept per
+// branch: a payment settles that branch's bills, and anything left over is an advance there.
+
+enum SupplierGstType {
+  REGULAR
+  COMPOSITION
+  UNREGISTERED
+
+  @@map("supplier_gst_type")
+}
+
+model Supplier {
+  id               String          @id @default(uuid()) @db.Uuid
+  businessId       String          @map("business_id") @db.Uuid
+  name             String          @db.VarChar(150)
+  gstType          SupplierGstType @default(REGULAR) @map("gst_type")
+  gstin            String?         @db.VarChar(15)
+  stateCode        String          @map("state_code") @db.VarChar(2)
+  contactPerson    String?         @map("contact_person") @db.VarChar(100)
+  mobile           String?         @db.VarChar(10)
+  phone            String?         @db.VarChar(20)
+  email            String?         @db.VarChar(255)
+  address          String?         @db.VarChar(300)
+  city             String?         @db.VarChar(100)
+  pincode          String?         @db.VarChar(6)
+  paymentTermsDays Int             @default(30) @map("payment_terms_days")
+  notes            String?         @db.VarChar(500)
+  isActive         Boolean         @default(true) @map("is_active")
+  createdById      String?         @map("created_by_id") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?       @map("deleted_at") @db.Timestamptz(3)
+
+  business       Business          @relation(fields: [businessId], references: [id])
+  bills          PurchaseBill[]
+  payments       SupplierPayment[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([businessId])
+  @@index([name])
+  @@index([gstin])
+  @@map("suppliers")
+}
+
+enum PurchaseBillKind {
+  BILL
+  OPENING_BALANCE
+
+  @@map("purchase_bill_kind")
+}
+
+enum PurchaseBillStatus {
+  DRAFT
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  CANCELLED
+
+  @@map("purchase_bill_status")
+}
+
+// A supplier's bill as entered. Drafts have no number and move no stock. Once posted it is never
+// edited: corrections are a debit note or a cancellation. Supplier details are copied at posting.
+model PurchaseBill {
+  id              String             @id @default(uuid()) @db.Uuid
+  branchId        String             @map("branch_id") @db.Uuid
+  supplierId      String             @map("supplier_id") @db.Uuid
+  kind            PurchaseBillKind   @default(BILL)
+  status          PurchaseBillStatus
+  // Our own number (PB-26-00012), given when the bill is posted.
+  number          String?            @db.VarChar(30)
+  supplierBillNo  String             @map("supplier_bill_no") @db.VarChar(40)
+  billDate        DateTime           @map("bill_date") @db.Date
+  dueDate         DateTime           @map("due_date") @db.Date
+  financialYear   Int                @map("financial_year")
+  supplierName    String             @map("supplier_name") @db.VarChar(150)
+  supplierGstin   String?            @map("supplier_gstin") @db.VarChar(15)
+  supplierState   String             @map("supplier_state") @db.VarChar(2)
+  supplierGstType SupplierGstType    @map("supplier_gst_type")
+  supplyType      SupplyType         @map("supply_type")
+  itcEligible     Boolean            @default(true) @map("itc_eligible")
+  grossTotal      Decimal            @default(0) @map("gross_total") @db.Decimal(12, 2)
+  discountTotal   Decimal            @default(0) @map("discount_total") @db.Decimal(12, 2)
+  // Taxable value of the goods and of the other charges (freight, packing).
+  itemsTaxable    Decimal            @default(0) @map("items_taxable") @db.Decimal(12, 2)
+  chargesTaxable  Decimal            @default(0) @map("charges_taxable") @db.Decimal(12, 2)
+  taxableTotal    Decimal            @default(0) @map("taxable_total") @db.Decimal(12, 2)
+  cgstTotal       Decimal            @default(0) @map("cgst_total") @db.Decimal(12, 2)
+  sgstTotal       Decimal            @default(0) @map("sgst_total") @db.Decimal(12, 2)
+  igstTotal       Decimal            @default(0) @map("igst_total") @db.Decimal(12, 2)
+  roundOff        Decimal            @default(0) @map("round_off") @db.Decimal(12, 2)
+  grandTotal      Decimal            @map("grand_total") @db.Decimal(12, 2)
+  // Settled by payments and by debit notes (both through allocations).
+  paidTotal       Decimal            @default(0) @map("paid_total") @db.Decimal(12, 2)
+  debitedTotal    Decimal            @default(0) @map("debited_total") @db.Decimal(12, 2)
+  purchaseOrderId String?            @map("purchase_order_id") @db.Uuid
+  note            String?            @db.VarChar(300)
+  createdById     String?            @map("created_by_id") @db.Uuid
+  postedAt        DateTime?          @map("posted_at") @db.Timestamptz(3)
+  postedById      String?            @map("posted_by_id") @db.Uuid
+  cancelledAt     DateTime?          @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById   String?            @map("cancelled_by_id") @db.Uuid
+  cancelReason    String?            @map("cancel_reason") @db.VarChar(200)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch        Branch               @relation(fields: [branchId], references: [id])
+  supplier      Supplier             @relation(fields: [supplierId], references: [id])
+  purchaseOrder PurchaseOrder?       @relation(fields: [purchaseOrderId], references: [id])
+  lines         PurchaseBillLine[]
+  charges       PurchaseBillCharge[]
+  debitNotes    DebitNote[]
+  allocations   SupplierAllocation[]
+
+  @@unique([branchId, number])
+  @@index([branchId, billDate])
+  @@index([supplierId, status])
+  @@index([purchaseOrderId])
+  @@map("purchase_bills")
+}
+
+model PurchaseBillLine {
+  id                  String  @id @default(uuid()) @db.Uuid
+  billId              String  @map("bill_id") @db.Uuid
+  lineNo              Int     @map("line_no")
+  itemId              String  @map("item_id") @db.Uuid
+  sku                 String  @db.VarChar(40)
+  name                String  @db.VarChar(200)
+  hsnCode             String? @map("hsn_code") @db.VarChar(8)
+  // Unit on the supplier's bill; quantity and rate are in it. stockUnit/stockQty: what went into stock.
+  unit                String  @db.VarChar(10)
+  stockUnit           String  @map("stock_unit") @db.VarChar(10)
+  quantity            Decimal @db.Decimal(12, 3)
+  stockQty            Decimal @map("stock_qty") @db.Decimal(12, 3)
+  rate                Decimal @db.Decimal(12, 2)
+  discountPercent     Decimal @default(0) @map("discount_percent") @db.Decimal(5, 2)
+  discount            Decimal @default(0) @db.Decimal(12, 2) // total discount on the line in rupees
+  gstRate             Decimal @map("gst_rate") @db.Decimal(5, 2)
+  taxable             Decimal @db.Decimal(12, 2)
+  cgst                Decimal @db.Decimal(12, 2)
+  sgst                Decimal @db.Decimal(12, 2)
+  igst                Decimal @db.Decimal(12, 2)
+  total               Decimal @db.Decimal(12, 2)
+  // Cost per stock unit: taxable value + share of the other charges (+ GST when it can't be claimed).
+  landedUnitCost      Decimal @map("landed_unit_cost") @db.Decimal(12, 4)
+  // In stock units; returned through debit notes.
+  returnedQty         Decimal @default(0) @map("returned_qty") @db.Decimal(12, 3)
+  purchaseOrderLineId String? @map("purchase_order_line_id") @db.Uuid
+
+  bill PurchaseBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  item Item         @relation(fields: [itemId], references: [id])
+
+  @@index([billId])
+  @@index([itemId])
+  @@index([purchaseOrderLineId])
+  @@map("purchase_bill_lines")
+}
+
+// Freight, packing and other charges on a supplier bill, taxed at their own rate.
+model PurchaseBillCharge {
+  id      String  @id @default(uuid()) @db.Uuid
+  billId  String  @map("bill_id") @db.Uuid
+  label   String  @db.VarChar(40)
+  amount  Decimal @db.Decimal(12, 2) // taxable value
+  gstRate Decimal @map("gst_rate") @db.Decimal(5, 2)
+  cgst    Decimal @db.Decimal(12, 2)
+  sgst    Decimal @db.Decimal(12, 2)
+  igst    Decimal @db.Decimal(12, 2)
+  total   Decimal @db.Decimal(12, 2)
+
+  bill PurchaseBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+
+  @@index([billId])
+  @@map("purchase_bill_charges")
+}
+
+// Goods returned to the supplier against one posted bill (GST debit note).
+model DebitNote {
+  id          String   @id @default(uuid()) @db.Uuid
+  branchId    String   @map("branch_id") @db.Uuid
+  billId      String   @map("bill_id") @db.Uuid
+  supplierId  String   @map("supplier_id") @db.Uuid
+  number      String   @db.VarChar(30)
+  noteDate    DateTime @map("note_date") @db.Date
+  reason      String   @db.VarChar(200)
+  taxable     Decimal  @db.Decimal(12, 2)
+  cgst        Decimal  @db.Decimal(12, 2)
+  sgst        Decimal  @db.Decimal(12, 2)
+  igst        Decimal  @db.Decimal(12, 2)
+  total       Decimal  @db.Decimal(12, 2)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch      Branch               @relation(fields: [branchId], references: [id])
+  bill        PurchaseBill         @relation(fields: [billId], references: [id])
+  lines       DebitNoteLine[]
+  allocations SupplierAllocation[]
+
+  @@unique([branchId, number])
+  @@index([billId])
+  @@index([supplierId])
+  @@index([branchId, noteDate])
+  @@map("debit_notes")
+}
+
+model DebitNoteLine {
+  id          String  @id @default(uuid()) @db.Uuid
+  debitNoteId String  @map("debit_note_id") @db.Uuid
+  billLineId  String  @map("bill_line_id") @db.Uuid
+  itemId      String  @map("item_id") @db.Uuid
+  // In stock units.
+  quantity    Decimal @db.Decimal(12, 3)
+  unitCost    Decimal @map("unit_cost") @db.Decimal(12, 4)
+  gstRate     Decimal @map("gst_rate") @db.Decimal(5, 2)
+  taxable     Decimal @db.Decimal(12, 2)
+  cgst        Decimal @db.Decimal(12, 2)
+  sgst        Decimal @db.Decimal(12, 2)
+  igst        Decimal @db.Decimal(12, 2)
+  total       Decimal @db.Decimal(12, 2)
+
+  debitNote DebitNote @relation(fields: [debitNoteId], references: [id], onDelete: Cascade)
+
+  @@index([debitNoteId])
+  @@index([billLineId])
+  @@map("debit_note_lines")
+}
+
+// Append-only. A wrong payment is undone by a REVERSAL row with a negative amount.
+model SupplierPayment {
+  id                String    @id @default(uuid()) @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
+  supplierId        String    @map("supplier_id") @db.Uuid
+  mode              String    @db.VarChar(20)
+  amount            Decimal   @db.Decimal(12, 2)
+  paidOn            DateTime  @map("paid_on") @db.Date
+  reference         String?   @db.VarChar(60)
+  chequeDate        DateTime? @map("cheque_date") @db.Date
+  note              String?   @db.VarChar(200)
+  kind              String?   @db.VarChar(10) // REVERSAL or null
+  reversesPaymentId String?   @unique @map("reverses_payment_id") @db.Uuid
+  createdById       String?   @map("created_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch      Branch               @relation(fields: [branchId], references: [id])
+  supplier    Supplier             @relation(fields: [supplierId], references: [id])
+  allocations SupplierAllocation[]
+
+  @@index([supplierId, branchId])
+  @@index([branchId, paidOn])
+  @@map("supplier_payments")
+}
+
+// How payments and debit notes settle bills. Append-only: releasing an allocation (payment reversed,
+// bill cancelled) adds a negative row. What a payment or debit note hasn't settled is an advance.
+model SupplierAllocation {
+  id          String   @id @default(uuid()) @db.Uuid
+  branchId    String   @map("branch_id") @db.Uuid
+  supplierId  String   @map("supplier_id") @db.Uuid
+  billId      String   @map("bill_id") @db.Uuid
+  paymentId   String?  @map("payment_id") @db.Uuid
+  debitNoteId String?  @map("debit_note_id") @db.Uuid
+  amount      Decimal  @db.Decimal(12, 2)
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  bill      PurchaseBill     @relation(fields: [billId], references: [id])
+  payment   SupplierPayment? @relation(fields: [paymentId], references: [id])
+  debitNote DebitNote?       @relation(fields: [debitNoteId], references: [id])
+
+  @@index([billId])
+  @@index([paymentId])
+  @@index([debitNoteId])
+  @@index([supplierId, branchId])
+  @@map("supplier_allocations")
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SENT
+  PARTLY_RECEIVED
+  RECEIVED
+  CLOSED
+  CANCELLED
+
+  @@map("purchase_order_status")
+}
+
+model PurchaseOrder {
+  id           String              @id @default(uuid()) @db.Uuid
+  branchId     String              @map("branch_id") @db.Uuid
+  supplierId   String              @map("supplier_id") @db.Uuid
+  number       String              @db.VarChar(30)
+  status       PurchaseOrderStatus @default(DRAFT)
+  orderDate    DateTime            @map("order_date") @db.Date
+  expectedDate DateTime?           @map("expected_date") @db.Date
+  note         String?             @db.VarChar(300)
+  sentAt       DateTime?           @map("sent_at") @db.Timestamptz(3)
+  createdById  String?             @map("created_by_id") @db.Uuid
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch   Branch              @relation(fields: [branchId], references: [id])
+  supplier Supplier            @relation(fields: [supplierId], references: [id])
+  lines    PurchaseOrderLine[]
+  bills    PurchaseBill[]
+
+  @@unique([branchId, number])
+  @@index([branchId, status])
+  @@index([supplierId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id              String  @id @default(uuid()) @db.Uuid
+  purchaseOrderId String  @map("purchase_order_id") @db.Uuid
+  lineNo          Int     @map("line_no")
+  itemId          String  @map("item_id") @db.Uuid
+  // In the item's stock unit.
+  quantity        Decimal @db.Decimal(12, 3)
+  rate            Decimal @default(0) @db.Decimal(12, 2)
+  receivedQty     Decimal @default(0) @map("received_qty") @db.Decimal(12, 3)
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  item          Item          @relation(fields: [itemId], references: [id])
+
+  @@index([purchaseOrderId])
+  @@index([itemId])
+  @@map("purchase_order_lines")
+}
